@@ -589,7 +589,17 @@ export function ArticleReader({
         { id: targetId, kind: targetKind },
         sideForCard(targetId, targetKind),
       );
-      if (next) void commitDecks(next);
+      if (!next) return;
+      void commitDecks(next);
+      // The grip that had focus is gone once the card joins a deck; hand
+      // focus to the deck's grip so a keyboard user isn't dropped on <body>.
+      const deck = next.find((d) => d.members.some((m) => m.id === targetId)) ?? next.find((d) => d.id === targetId);
+      requestAnimationFrame(() => {
+        const grip = deck
+          ? document.querySelector<HTMLElement>(`[data-drag-id="${deck.id}"] .card-grip`)
+          : null;
+        (grip ?? scrollRef.current)?.focus();
+      });
     },
     [sideForCard, commitDecks],
   );

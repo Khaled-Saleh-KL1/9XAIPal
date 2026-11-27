@@ -7,6 +7,8 @@ import {
   type ReactNode,
 } from 'react';
 import { usePageMap } from '../lib/pageMap';
+import { pushLayer } from '../keyboard/registry';
+import { usePickup } from '../keyboard/usePickup';
 import type { DeckMemberKind } from '../lib/personalNotes';
 
 /**
@@ -116,28 +118,82 @@ export function useCardDrag(drag: CardDrag | null) {
   // when it ends. Calls the latest release through the ref, since the one
   // captured at arming time closes over a stale `drag`.
   const armed = useRef(false);
+  const releaseLayer = useRef<(() => void) | null>(null);
   const disarm = useCallback(() => {
     if (!armed.current) return;
     armed.current = false;
     window.removeEventListener('pointerup', onWindowUp, true);
     window.removeEventListener('pointercancel', onWindowCancel, true);
-    window.removeEventListener('keydown', onWindowKey, true);
+    releaseLayer.current?.();
+    releaseLayer.current = null;
   }, []);
   function onWindowUp() { if (gesture.current?.active) { disarm(); releaseRef.current(true); } }
   function onWindowCancel() { if (gesture.current?.active) { disarm(); releaseRef.current(false); } }
-  function onWindowKey(e: KeyboardEvent) { if (e.key === 'Escape' && gesture.current?.active) { disarm(); releaseRef.current(false); } }
   const arm = useCallback(() => {
     if (armed.current) return;
     armed.current = true;
     window.addEventListener('pointerup', onWindowUp, true);
     window.addEventListener('pointercancel', onWindowCancel, true);
-    window.addEventListener('keydown', onWindowKey, true);
-  }, []);
+    // Escape goes through the registry's layer stack, so it cancels only
+    // the drag and nothing underneath it.
+    releaseLayer.current = pushLayer({
+      onEscape: () => { if (gesture.current?.active) { disarm(); releaseRef.current(false); } else disarm(); },
+    });
+  }, [disarm]);
   // Unmounted mid-drag (the whole card went away): nothing to un-style, but
   // the reader's global "something is being dragged" state must not stick.
   useLayoutEffect(() => () => {
     if (gesture.current?.active) { disarm(); releaseRef.current(false); }
   }, [disarm]);
+
+  // Keyboard pick-up: the same drag callbacks, driven by arrows over the
+  // other cards instead of a pointer.
+  const dragRef = useRef(drag);
+  dragRef.current = drag;
+  const kb = useRef<{ targets: HTMLElement[]; index: number } | null>(null);
+  const pickup = usePickup({
+    extraPickUpKeys: ['Enter', ' '],
+    onPickUp: () => {
+      const d = dragRef.current;
+      if (!d) return;
+      const root = rootRef.current;
+      const targets = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-drag-id][data-drag-kind]'),
+      ).filter((el) => !root || !root.contains(el));
+      kb.current = { targets, index: -1 };
+      d.onStart(d.id, d.kind);
+    },
+    onMove: (dir) => {
+      const d = dragRef.current;
+      const k = kb.current;
+      if (!d || !k || !k.targets.length) return;
+      const n = k.targets.length;
+      const step = dir === 'down' || dir === 'right' ? 1 : -1;
+      k.index = (k.index + step + n) % n;
+      const el = k.targets[k.index];
+      d.onHover(el.dataset.dragId ?? null);
+      el.scrollIntoView({ block: 'nearest' });
+    },
+    onDrop: () => {
+      const d = dragRef.current;
+      const k = kb.current;
+      kb.current = null;
+      if (!d) return;
+      const el = k && k.index >= 0 ? k.targets[k.index] : null;
+      if (el) d.onDrop(el.dataset.dragId!, el.dataset.dragKind as DragKind);
+      d.onEnd();
+    },
+    onCancel: () => {
+      const d = dragRef.current;
+      kb.current = null;
+      d?.onHover(null);
+      d?.onEnd();
+    },
+  });
+  // The card went away with a card in hand: don't leave the reader dragging.
+  useLayoutEffect(() => () => {
+    if (kb.current) { kb.current = null; dragRef.current?.onEnd(); }
+  }, []);
 
   const onPointerDown = useCallback((e: PointerEvent<HTMLElement>) => {
     if (!drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -209,7 +265,18 @@ export function useCardDrag(drag: CardDrag | null) {
           'data-drag-kind': drag.kind,
         }
       : {},
-    gripProps: drag ? { onPointerDown, onPointerMove, onPointerUp, onPointerCancel } : {},
+    gripProps: drag
+      ? {
+          onPointerDown,
+          onPointerMove,
+          onPointerUp,
+          onPointerCancel,
+          tabIndex: 0,
+          onKeyDown: pickup.onKeyDown,
+          onBlur: pickup.onBlur,
+          'aria-label': 'Move this card (M)',
+        }
+      : {},
   };
 }
 
