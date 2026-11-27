@@ -4,7 +4,8 @@
 
 - Extraction uses the shared always-on MinerU server when `MINERU_API_URL` is set (production
   default `http://mineru-shared:8000`), falling back to a local `mineru-api` subprocess when it
-  is unset, empty or unhealthy, or fails mid-document.
+  is unset, empty or unhealthy, or fails mid-document. The workers join their own external network
+  `mineru_9xaipal` to it (one network per app, so the apps cannot reach each other).
 
 ## v3 — Arabic document routing
 

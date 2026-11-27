@@ -93,7 +93,7 @@ Worth knowing about what it does, since none of it is obvious from the file alon
   `Dockerfile.lite` instead: it never runs MinerU itself (`celery_worker` does all extraction),
   so its image has no reason to carry torch/OpenCV too.
 - The worker uses the shared always-on MinerU server (`mineru-shared`, its own compose project,
-  external Docker network `mineru_net`, which must exist before this stack starts) via
+  external Docker network `mineru_9xaipal`, one per app so the apps cannot reach each other, which must exist before this stack starts) via
   `MINERU_API_URL`, default `http://mineru-shared:8000`. If that server fails its `/health`
   check at the start of an extraction, or fails mid-document, the worker falls back to its own
   per-extraction `mineru-api` subprocess (the log says "shared server" or "its own API server").

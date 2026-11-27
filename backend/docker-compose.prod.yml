@@ -225,7 +225,7 @@ services:
       # Extract large documents in page-range batches so peak RAM stays
        # bounded regardless of length. 0 disables batching.
       MINERU_PAGE_BATCH_SIZE: ${MINERU_PAGE_BATCH_SIZE:-8}
-      # Shared always-on MinerU server (standalone project "mineru-shared", network mineru_net).
+      # Shared always-on MinerU server (standalone project "mineru-shared", network mineru_9xaipal).
       # Set MINERU_API_URL= (empty) in .env to switch it off; unreachable => old per-extraction local server.
       MINERU_API_URL: ${MINERU_API_URL-http://mineru-shared:8000}
       ARABIC_OCR_ENABLED: ${ARABIC_OCR_ENABLED:-true}
@@ -301,7 +301,7 @@ services:
        - "host.docker.internal:host-gateway"
     networks:
       - default
-      - mineru_net
+      - mineru_9xaipal
     depends_on:
       postgres:
         condition: service_healthy
@@ -574,7 +574,8 @@ volumes:
   9xaipal_redis_data:
 
 networks:
-  mineru_net:
+  # One network per app: the workers reach only the shared MinerU server, not SignalAct.
+  mineru_9xaipal:
     external: true
 
 # Build-time secrets — reach a RUN step's /run/secrets/<id> only for the

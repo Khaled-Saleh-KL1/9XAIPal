@@ -163,7 +163,7 @@ def test_prod_compose_wires_the_shared_server_and_dev_compose_is_untouched():
     prod = yaml.safe_load((root / "docker-compose.prod.yml").read_text())
     worker = prod["services"]["celery_worker"]
     assert worker["environment"]["MINERU_API_URL"] == "${MINERU_API_URL-http://mineru-shared:8000}"
-    assert set(worker["networks"]) == {"default", "mineru_net"}
-    assert prod["networks"]["mineru_net"] == {"external": True}
+    assert set(worker["networks"]) == {"default", "mineru_9xaipal"}
+    assert prod["networks"]["mineru_9xaipal"] == {"external": True}
     dev = yaml.safe_load((root / "docker-compose.yml").read_text())
     assert "MINERU_API_URL" not in dev["services"]["celery_worker"]["environment"]
