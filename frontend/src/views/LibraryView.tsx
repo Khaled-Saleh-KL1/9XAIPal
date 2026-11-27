@@ -22,6 +22,7 @@ import { ArabicOcrStatus } from '../components/ArabicOcrStatus';
 import { BetaBadge } from '../components/BetaBadge';
 import { Pressable, Sheet, usePauseWhenHidden } from '../motion';
 import { useScreenRegion } from '../keyboard/hooks';
+import { focusMain, neighbourFor } from '../keyboard/focus';
 import { calm, gentle, jellyPress, playful, reducedMotionFade } from '../motion/springs';
 import { KeyboardButton } from '../keyboard/KeyboardButton';
 
@@ -323,6 +324,8 @@ export function LibraryView({ onOpenPaper, onUpload, onOpenRawFiles, onOpenDesk,
   };
 
   const handleDelete = async (p: Paper) => {
+    const item = (document.activeElement as HTMLElement | null)?.closest('.paper-card, .paper-row');
+    const next = item ? neighbourFor(item, '.paper-open, .paper-row') : null;
     const ok = await confirm({
       title: `Delete "${p.title}"?`,
       body:
@@ -336,6 +339,7 @@ export function LibraryView({ onOpenPaper, onUpload, onOpenRawFiles, onOpenDesk,
       await deletePaper(p.id);
       deletedPaperIdsRef.current.add(p.id);
       setPapers((prev) => prev.filter((x) => x.id !== p.id));
+      requestAnimationFrame(() => (next?.isConnected ? next.focus() : focusMain()));
     } catch (e) {
       window.alert(`Delete failed: ${(e as Error).message}`);
     }
@@ -1292,6 +1296,12 @@ function PaperRow({
   return (
     <m.div
       onClick={renaming ? undefined : onOpen}
+      tabIndex={renaming ? undefined : 0}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        onOpen();
+      }}
       className={`paper-row${renaming ? ' is-renaming' : ''}`}
       whileHover={!reducedMotion && !renaming ? { x: 4 } : undefined}
       transition={reducedMotion ? calm : playful}

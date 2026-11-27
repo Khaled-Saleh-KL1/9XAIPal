@@ -5,6 +5,7 @@ import { useRef } from 'react';
 import { m, useReducedMotion } from 'motion/react';
 import { stageProgress } from '../lib/progress';
 import type { ArabicWritingStyle } from '../api';
+import { useFocusTrap } from '../motion/useFocusTrap';
 import { usePauseWhenHidden } from '../motion/usePauseWhenHidden';
 import { calm, gentle, playful, reducedMotionFade } from '../motion/springs';
 
@@ -184,6 +185,8 @@ export function ProcessingOverlay({
   onCancel,
   onRetry,
 }: Props) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const trap = useFocusTrap({ active: true, containerRef: cardRef });
   const complete = status === 'complete';
   const failed = status === 'failed';
   const declined = status === 'queue_full';
@@ -220,6 +223,9 @@ export function ProcessingOverlay({
       <m.div
         className="w-full max-w-[680px] rounded-2xl overflow-hidden"
         data-testid="processing-card"
+        ref={cardRef}
+        tabIndex={-1}
+        onKeyDown={trap}
         initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.98 }}
         animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
         transition={reducedMotion ? reducedMotionFade : gentle}
