@@ -90,4 +90,17 @@ describe('useReaderShortcuts', () => {
     press('ArrowRight', btn);
     expect(reveal).toHaveBeenCalledOnce();
   });
+
+  it('Escape in a field that handles Escape itself (and prevents it) does not cancel', () => {
+    setScreen('reader');
+    const a = makeActions();
+    const { getByTestId } = render(<Harness actions={a} />);
+    const ta = getByTestId('ta');
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') e.preventDefault();
+    });
+    ta.focus();
+    press('Escape', ta);
+    expect(a.cancel).not.toHaveBeenCalled();
+  });
 });

@@ -379,7 +379,10 @@ export function NoteCardView({
                   e.preventDefault();
                   send();
                 }
-                if (e.key === 'Escape') setComposing(false);
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setComposing(false);
+                }
               }}
             />
             <div className="note-actions">

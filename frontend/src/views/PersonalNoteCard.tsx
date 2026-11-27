@@ -112,7 +112,10 @@ export function PersonalNoteCard({
             e.preventDefault();
             save();
           }
-          if (e.key === 'Escape') cancel();
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            cancel();
+          }
         }}
       />
       <div className="note-actions">
@@ -252,7 +255,10 @@ export function PersonalNoteComposer({
             e.preventDefault();
             send();
           }
-          if (e.key === 'Escape') onCancel();
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            onCancel();
+          }
         }}
       />
       <div className="note-actions">
