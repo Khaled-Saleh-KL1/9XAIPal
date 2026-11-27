@@ -15,6 +15,8 @@ import { textDirection } from '../lib/documentDirection';
 import { Pressable, playful, reducedMotionFade } from '../motion';
 import { StreamingCaret } from './StreamingCaret';
 import { AnswerViewport } from '../components/AnswerViewport';
+import { useShortcut } from '../keyboard/hooks';
+import { useMenuKeys } from '../keyboard/useMenuKeys';
 
 // The shared set already supplies the image and diagram renderers; chat only
 // overrides the anchor, which it wants without the shared component's extra
@@ -174,17 +176,8 @@ export function ChatPane({ paperId, currentSequenceOrder, revealedCount, maxSequ
   // Images in answers are enlarged by the one delegated ImageLightbox
   // (main.tsx), the same overlay the structured reader uses; this pane used
   // to keep a second lightbox of its own, which opened on top of it.
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      // ⚠ Not while the global lightbox is open: Escape closes that first.
-      if (e.key === 'Escape' && !document.querySelector('.lightbox-backdrop') && threadStack.length > 0) {
-        // ESC pops one sub-thread level (L3 → L2 → L1 → main)
-        popSubThread();
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [threadStack]);
+  // popSubThread is declared below; the handler only runs after render.
+  useShortcut('book.threadUp', () => { void popSubThread(); }, threadStack.length > 0);
 
   // Read a File as a data URL via FileReader so it survives the React render.
   // Rejects non-image MIME types and files over 8 MB so a stray drop doesn't
@@ -213,6 +206,14 @@ export function ChatPane({ paperId, currentSequenceOrder, revealedCount, maxSequ
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+  const pickerTriggerRef = useRef<HTMLButtonElement>(null);
+  const pickerMenuRef = useRef<HTMLDivElement>(null);
+  const onPickerKey = useMenuKeys({
+    open: pickerOpen,
+    menuRef: pickerMenuRef,
+    triggerRef: pickerTriggerRef,
+    close: () => setPickerOpen(false),
+  });
   useAutoGrowTextarea(textareaRef, input, MAX_TEXTAREA_HEIGHT);
   // Aborts the in-flight /ask (and its follow-up history refetch) when the
   // user switches papers or the pane unmounts, so a slow answer for the OLD
@@ -562,6 +563,7 @@ export function ChatPane({ paperId, currentSequenceOrder, revealedCount, maxSequ
         <div ref={pickerRef} className="ml-auto flex items-center gap-1.5 relative">
           {conversations.length > 0 && (
             <button
+              ref={pickerTriggerRef}
               onClick={() => setPickerOpen((v) => !v)}
               className="text-[11.5px] font-mono px-2 py-1 rounded flex items-center gap-1"
               style={{
@@ -597,6 +599,9 @@ export function ChatPane({ paperId, currentSequenceOrder, revealedCount, maxSequ
 
           {pickerOpen && (
             <div
+              ref={pickerMenuRef}
+              role="menu"
+              onKeyDown={onPickerKey}
               className="absolute right-0 top-full mt-1.5 w-[280px] rounded-lg overflow-hidden z-10 shadow-lg"
               style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
             >
@@ -612,6 +617,7 @@ export function ChatPane({ paperId, currentSequenceOrder, revealedCount, maxSequ
                   return (
                     <button
                       key={c.conversation_id}
+                      role="menuitem"
                       onClick={() => selectConversation(c.conversation_id)}
                       className="w-full text-left px-3 py-2 flex items-start gap-2"
                       style={{
@@ -886,6 +892,15 @@ const MessageBubble = memo(function MessageBubble({
       <div className="flex justify-end">
         <div
           onClick={openThread}
+          {...(clickable ? {
+            role: 'button',
+            tabIndex: 0,
+            onKeyDown: (e: React.KeyboardEvent) => {
+              if (e.key !== 'Enter' && e.key !== ' ') return;
+              e.preventDefault();
+              openThread();
+            },
+          } : {})}
           dir={textDirection(m.text) ?? 'auto'}
           title={clickable ? 'Click to open this exchange in a focused sub-thread' : undefined}
           className={`max-w-[88%] rounded-2xl rounded-tr-sm px-3.5 py-2 text-[13.5px] ${clickable ? 'cursor-pointer hover:opacity-90' : ''}`}

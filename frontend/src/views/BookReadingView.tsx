@@ -18,7 +18,7 @@ import { UserMenuInline } from '../components/UserMenu';
 import { TitleEditor } from '../components/TitleEditor';
 import { useConfirm } from '../components/ConfirmDialog';
 import { ChatPane } from './ChatPane';
-import { useScreenRegion } from '../keyboard/hooks';
+import { useScreenRegion, useShortcut } from '../keyboard/hooks';
 import { BookNotes } from './BookNotes';
 import { calm, reducedMotionFade } from '../motion/springs';
 import { PageMapProvider, useFetchedPageMap } from '../lib/pageMap';
@@ -165,7 +165,6 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
 
   const readerRef = useRef<HTMLDivElement>(null);
   useScreenRegion('book', readerRef);
-  const dPressed = useRef(false);
 
   // ── Resizable split: chat-pane width as a percentage of the layout area.
   // Persisted across sessions; clamped to [20%, 75%] so neither pane vanishes.
@@ -657,24 +656,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
   // Legacy alias kept for minimal breakage
   const revealNext = revealNextUnit;
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'd' || e.key === 'D') dPressed.current = true;
-      if (e.key === 'ArrowDown' && dPressed.current) {
-        e.preventDefault();
-        revealNext();
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'd' || e.key === 'D') dPressed.current = false;
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [revealNext]);
+  useShortcut('book.reveal', () => revealNext());
 
   // ⚠ Both timers are held in a ref so they can be stopped, because neither
   // is owned by the render that started them. Reconstruction takes up to two
