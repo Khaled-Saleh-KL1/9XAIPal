@@ -4,6 +4,7 @@ import { formatRelativeTime } from '../lib/time';
 import type { NoteGroup } from './NoteCard';
 import type { NoteDeck, PersonalBookmark, PersonalNote } from '../lib/personalNotes';
 import type { OutlineEntry } from '../api';
+import { useShortcut } from '../keyboard/hooks';
 import { useFocusTrap } from '../motion/useFocusTrap';
 import { calm, gentle, reducedMotionFade } from '../motion/springs';
 
@@ -138,7 +139,9 @@ export function MarginaliaPanel({
     returnFocusRef,
     onEscape: onClose,
     lockScroll: true,
+    layerScope: 'marginalia',
   });
+  useShortcut('marginalia.close', onClose, open);
 
   useEffect(() => {
     if (open) searchRef.current?.focus({ preventScroll: true });

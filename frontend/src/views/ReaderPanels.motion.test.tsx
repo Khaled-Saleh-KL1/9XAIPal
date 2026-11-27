@@ -88,6 +88,17 @@ describe('reader panels and pickers motion', () => {
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
+  it('i closes the contents panel when focus is on a panel button', async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderMarginalia();
+    await user.click(screen.getByRole('button', { name: 'Open notes' }));
+    const dialog = screen.getByRole('dialog', { name: 'Contents, bookmarks and notes' });
+    within(dialog).getByRole('button', { name: 'Introduction' }).focus();
+    await user.keyboard('i');
+    expect(onClose).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Contents, bookmarks and notes' })).toBeNull());
+  });
+
   it('leaves Marginalia open when Escape closes a lightbox above it', async () => {
     const onClose = vi.fn();
     render(

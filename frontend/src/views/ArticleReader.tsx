@@ -55,6 +55,7 @@ import {
 import { formatRelativeTime } from '../lib/time';
 import { createPacer } from '../lib/pacer';
 import { KeyboardButton } from '../keyboard/KeyboardButton';
+import { useReaderShortcuts } from './useReaderShortcuts';
 import {
   askNoteStream,
   createBookmark as createBookmarkApi,
@@ -1354,63 +1355,6 @@ export function ArticleReader({
     });
   }, [topmostBlock, suggestSide]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const typing =
-        target &&
-        (target.tagName === 'TEXTAREA' ||
-          target.tagName === 'INPUT' ||
-          target.isContentEditable);
-      if (typing) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key === 'a') {
-        e.preventDefault();
-        const cap = articleRef.current ? captureSelection(articleRef.current) : null;
-        if (cap) openComposerFromSelection();
-        else openComposerAtViewport();
-      }
-      if (e.key === 'n') {
-        e.preventDefault();
-        const cap = articleRef.current ? captureSelection(articleRef.current) : null;
-        if (cap) openPersonalComposerFromSelection();
-        else openPersonalComposerAtViewport();
-      }
-      if (e.key === 'b') {
-        // Bookmark reuses the same "topmost block" rule as the bar's button.
-        // Selection wins if there is one: a bookmark over a passage is a more
-        // specific intent than "wherever I'm looking."
-        e.preventDefault();
-        const cap = articleRef.current ? captureSelection(articleRef.current) : null;
-        if (cap) bookmarkFromSelection();
-        else bookmarkHere();
-      }
-      if (e.key === 'i') {
-        e.preventDefault();
-        setPanel((p) => (p ? null : 'contents'));
-      }
-      if (e.key === 'p') {
-        e.preventDefault();
-        onOpenDesk?.(deskScopeRef.current ?? 'library');
-      }
-      if (e.key === 'Escape') {
-        setComposer(null);
-        setPersonalComposer(null);
-        setPill(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [
-    openComposerFromSelection,
-    openComposerAtViewport,
-    openPersonalComposerFromSelection,
-    openPersonalComposerAtViewport,
-    bookmarkFromSelection,
-    bookmarkHere,
-  ]);
-
   // ── Asking ──────────────────────────────────────────────────────────────
   const runNote = useCallback(
     async (draft: PendingNote, anchor: {
@@ -2072,20 +2016,34 @@ export function ArticleReader({
     if (stepping && revealCursor != null) saveRevealCursor(paperId, revealCursor);
   }, [stepping, revealCursor, paperId]);
 
-  // → reveals the next block. Not ArrowDown or Space, which both scroll: a
-  // reader holding one to move down the page would tear through the paper.
-  useEffect(() => {
-    if (!stepping) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'ArrowRight' || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      e.preventDefault();
-      revealNext();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [stepping, revealNext]);
+  useReaderShortcuts({
+    ask: () => {
+      const cap = articleRef.current ? captureSelection(articleRef.current) : null;
+      if (cap) openComposerFromSelection();
+      else openComposerAtViewport();
+    },
+    note: () => {
+      const cap = articleRef.current ? captureSelection(articleRef.current) : null;
+      if (cap) openPersonalComposerFromSelection();
+      else openPersonalComposerAtViewport();
+    },
+    bookmark: () => {
+      // Bookmark reuses the same "topmost block" rule as the bar's button.
+      // Selection wins if there is one: a bookmark over a passage is a more
+      // specific intent than "wherever I'm looking."
+      const cap = articleRef.current ? captureSelection(articleRef.current) : null;
+      if (cap) bookmarkFromSelection();
+      else bookmarkHere();
+    },
+    toggleContents: () => setPanel((p) => (p ? null : 'contents')),
+    openDesk: () => onOpenDesk?.(deskScopeRef.current ?? 'library'),
+    cancel: () => {
+      setComposer(null);
+      setPersonalComposer(null);
+      setPill(null);
+    },
+    revealNext: stepping ? revealNext : null,
+  });
 
   return (
     <PageMapProvider value={pageMap}>
