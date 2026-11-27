@@ -137,7 +137,6 @@ export function MarginaliaPanel({
     initialFocusRef: searchRef,
     returnFocusRef,
     onEscape: onClose,
-    shouldHandleEscape: () => !document.querySelector('.lightbox-backdrop'),
     lockScroll: true,
   });
 
@@ -145,15 +144,6 @@ export function MarginaliaPanel({
     if (open) searchRef.current?.focus({ preventScroll: true });
     else setQuery('');
   }, [open, tab]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.lightbox-backdrop')) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
 
   const shownOutline = useMemo(
     () => outline.filter((e) => matches(query, e.text)),

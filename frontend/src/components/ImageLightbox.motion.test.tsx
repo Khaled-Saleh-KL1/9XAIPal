@@ -23,4 +23,78 @@ describe('ImageLightbox motion', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(document.querySelector('.lightbox-backdrop')).toBeNull());
   });
+
+  function renderPage(extra?: React.ReactNode) {
+    return render(
+      <MotionRoot>
+        <ImageLightbox />
+        <img data-testid="big" src="/big.png" alt="Big figure" />
+        {extra}
+      </MotionRoot>,
+    );
+  }
+  function setWidth(el: HTMLElement, w: number) {
+    Object.defineProperty(el, 'naturalWidth', { configurable: true, value: w });
+    Object.defineProperty(el, 'complete', { configurable: true, value: true });
+  }
+
+  it('an eligible image is a Tab stop; Enter opens the lightbox with focus on "Close image"', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const image = screen.getByTestId('big');
+    setWidth(image, 120);
+    fireEvent.load(image);
+    expect(image).toHaveAttribute('tabindex', '0');
+
+    image.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog', { name: 'Big figure' });
+    expect(screen.getByRole('button', { name: 'Close image' })).toHaveFocus();
+  });
+
+  it('Escape closes the lightbox and returns focus to the image', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const image = screen.getByTestId('big');
+    setWidth(image, 120);
+    fireEvent.load(image);
+    image.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(document.querySelector('.lightbox-backdrop')).toBeNull());
+    expect(image).toHaveFocus();
+  });
+
+  it('Tab stays inside the lightbox', async () => {
+    const user = userEvent.setup();
+    renderPage(<button type="button">Outside</button>);
+    const image = screen.getByTestId('big');
+    setWidth(image, 120);
+    fireEvent.load(image);
+    image.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog');
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Close image' })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Close image' })).toHaveFocus();
+  });
+
+  it('small (<80px) or excluded images get no tabindex', () => {
+    renderPage(
+      <>
+        <img data-testid="small" src="/s.png" alt="" />
+        <img data-testid="excluded" data-no-lightbox src="/e.png" alt="" />
+      </>,
+    );
+    const small = screen.getByTestId('small');
+    const excluded = screen.getByTestId('excluded');
+    setWidth(small, 40);
+    setWidth(excluded, 200);
+    fireEvent.load(small);
+    fireEvent.load(excluded);
+    expect(small).not.toHaveAttribute('tabindex');
+    expect(excluded).not.toHaveAttribute('tabindex');
+  });
 });

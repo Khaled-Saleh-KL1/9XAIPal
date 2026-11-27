@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
+import { useFocusTrap } from '../motion/useFocusTrap';
 import { Pressable, calm, playful, reducedMotionFade } from '../motion';
 
 /**
@@ -39,12 +40,33 @@ const EXCLUDED = [
  */
 const MIN_NATURAL_WIDTH = 80;
 
+/** Content worth enlarging: not excluded, loaded, and not an icon. */
+function isEligible(img: HTMLImageElement): boolean {
+  if (img.closest(EXCLUDED)) return false;
+  // A broken image has naturalWidth 0 and nothing worth showing.
+  return !!img.naturalWidth && img.naturalWidth >= MIN_NATURAL_WIDTH;
+}
+
 export function ImageLightbox() {
   const [image, setImage] = useState<{ src: string; alt: string } | null>(null);
   const reducedMotion = useReducedMotion();
   const close = useCallback(() => setImage(null), []);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLImageElement | null>(null);
+  const handleKeyDown = useFocusTrap({
+    active: !!image,
+    containerRef: backdropRef,
+    initialFocusRef: closeRef,
+    onEscape: close,
+  });
 
   useEffect(() => {
+    const open = (img: HTMLImageElement) => {
+      openerRef.current = img;
+      setImage({ src: img.currentSrc || img.src, alt: img.alt || '' });
+    };
+
     const onClick = (e: MouseEvent) => {
       // Leave modified clicks alone — those are "open in new tab" and friends.
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
@@ -54,41 +76,64 @@ export function ImageLightbox() {
       if (!target || target.tagName !== 'IMG') return;
 
       const img = target as HTMLImageElement;
-      if (img.closest(EXCLUDED)) return;
-
-      // A broken image has naturalWidth 0 and nothing worth showing.
-      if (!img.naturalWidth || img.naturalWidth < MIN_NATURAL_WIDTH) return;
+      if (!isEligible(img)) return;
 
       e.preventDefault();
-      setImage({ src: img.currentSrc || img.src, alt: img.alt || '' });
+      open(img);
+    };
+
+    // Eligible images are Tab stops so keyboard users can open them.
+    const markTabStop = (img: HTMLImageElement) => {
+      if (isEligible(img)) img.tabIndex = 0;
+    };
+    const onImgLoad = (e: Event) => {
+      if (e.target instanceof HTMLImageElement) markTabStop(e.target);
+    };
+    Array.from(document.images).forEach((img) => {
+      if (img.complete) markTabStop(img);
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.key !== 'Enter' && e.key !== ' ')) return;
+      const target = e.target as HTMLElement | null;
+      if (!target || target.tagName !== 'IMG') return;
+      const img = target as HTMLImageElement;
+      if (!isEligible(img)) return;
+      e.preventDefault();
+      open(img);
     };
 
     document.addEventListener('click', onClick);
-    return () => document.removeEventListener('click', onClick);
+    document.addEventListener('load', onImgLoad, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('click', onClick);
+      document.removeEventListener('load', onImgLoad, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
-  // Escape closes, and the page behind must not scroll while it's open.
+  // The page behind must not scroll while it's open.
   useEffect(() => {
     if (!image) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    window.addEventListener('keydown', onKey);
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      window.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
     };
-  }, [image, close]);
+  }, [image]);
 
   return (
-    <AnimatePresence>
+    // React restores focus to the exiting close button during the commit, so
+    // hand focus back to the image once the exit has finished (as Sheet does).
+    <AnimatePresence onExitComplete={() => openerRef.current?.focus()}>
       {image && (
     <m.div
       key={image.src}
+      ref={backdropRef}
       className="lightbox-backdrop"
       onClick={close}
+      onKeyDown={handleKeyDown}
       role="dialog"
       aria-modal="true"
       aria-label={image.alt || 'Enlarged image'}
@@ -107,7 +152,7 @@ export function ImageLightbox() {
         animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
         transition={reducedMotion ? reducedMotionFade : playful}
       />
-      <Pressable type="button" className="lightbox-close" onClick={close} aria-label="Close image">
+      <Pressable ref={closeRef} type="button" className="lightbox-close" onClick={close} aria-label="Close image">
         &times;
       </Pressable>
     </m.div>

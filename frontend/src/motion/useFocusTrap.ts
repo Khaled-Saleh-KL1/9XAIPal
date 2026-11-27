@@ -19,7 +19,6 @@ export function useFocusTrap({
   initialFocusRef,
   returnFocusRef,
   onEscape,
-  shouldHandleEscape,
   lockScroll = false,
   layerScope,
 }: {
@@ -28,15 +27,10 @@ export function useFocusTrap({
   initialFocusRef?: RefObject<HTMLElement | null>;
   returnFocusRef?: RefObject<HTMLElement | null>;
   onEscape?: () => void;
-  /** Return false to let a higher layer handle Escape. */
-  shouldHandleEscape?: () => boolean;
   lockScroll?: boolean;
   layerScope?: LayerScope;
 }) {
-  useLayer(active, () => {
-    if (shouldHandleEscape?.() === false) return;
-    onEscape?.();
-  }, layerScope);
+  useLayer(active, () => onEscape?.(), layerScope);
 
   useLayoutEffect(() => {
     if (!active) return;
@@ -55,7 +49,6 @@ export function useFocusTrap({
 
   return useCallback((event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'Escape') {
-      if (shouldHandleEscape && !shouldHandleEscape()) return;
       event.stopPropagation();
       handleKeydown(event.nativeEvent);
       return;
@@ -80,5 +73,5 @@ export function useFocusTrap({
       event.preventDefault();
       first.focus();
     }
-  }, [containerRef, shouldHandleEscape]);
+  }, [containerRef]);
 }
