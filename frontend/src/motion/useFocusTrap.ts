@@ -1,5 +1,8 @@
 import { useCallback, useLayoutEffect } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
+import type { LayerScope } from '../keyboard/catalog';
+import { useLayer } from '../keyboard/hooks';
+import { handleKeydown } from '../keyboard/registry';
 
 const focusableSelector = [
   'a[href]',
@@ -18,6 +21,7 @@ export function useFocusTrap({
   onEscape,
   shouldHandleEscape,
   lockScroll = false,
+  layerScope,
 }: {
   active: boolean;
   containerRef: RefObject<HTMLElement | null>;
@@ -27,7 +31,13 @@ export function useFocusTrap({
   /** Return false to let a higher layer handle Escape. */
   shouldHandleEscape?: () => boolean;
   lockScroll?: boolean;
+  layerScope?: LayerScope;
 }) {
+  useLayer(active, () => {
+    if (shouldHandleEscape?.() === false) return;
+    onEscape?.();
+  }, layerScope);
+
   useLayoutEffect(() => {
     if (!active) return;
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -44,11 +54,10 @@ export function useFocusTrap({
   }, [active, containerRef, initialFocusRef, returnFocusRef, lockScroll]);
 
   return useCallback((event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Escape' && onEscape) {
+    if (event.key === 'Escape') {
       if (shouldHandleEscape && !shouldHandleEscape()) return;
-      event.preventDefault();
       event.stopPropagation();
-      onEscape();
+      handleKeydown(event.nativeEvent);
       return;
     }
     if (event.key !== 'Tab' || !containerRef.current) return;
@@ -71,5 +80,5 @@ export function useFocusTrap({
       event.preventDefault();
       first.focus();
     }
-  }, [containerRef, onEscape, shouldHandleEscape]);
+  }, [containerRef, shouldHandleEscape]);
 }

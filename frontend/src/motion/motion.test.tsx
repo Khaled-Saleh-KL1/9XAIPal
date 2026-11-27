@@ -109,6 +109,20 @@ describe('Sheet', () => {
     expect(screen.getByLabelText('first')).toHaveFocus();
   });
 
+  it('Escape with two Sheets open closes only the top one', async () => {
+    const outer = vi.fn();
+    const inner = vi.fn();
+    render(
+      <MotionRoot>
+        <Sheet open onClose={outer} labelledBy="a"><h2 id="a">A</h2><button>a</button></Sheet>
+        <Sheet open onClose={inner} labelledBy="b"><h2 id="b">B</h2><button>b</button></Sheet>
+      </MotionRoot>,
+    );
+    await userEvent.keyboard('{Escape}');
+    expect(inner).toHaveBeenCalledOnce();
+    expect(outer).not.toHaveBeenCalled();
+  });
+
   it('closes on backdrop click', async () => {
     render(<SheetHarness />);
     await userEvent.click(screen.getByRole('button', { name: 'Open' }));
