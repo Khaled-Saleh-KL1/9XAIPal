@@ -5,6 +5,7 @@
  * article with margin notes (see ArticleReader.tsx); ReadingView.tsx picks
  * between the two. Nothing here is on the paper path.
  */
+import { nextChatWidth, CHAT_WIDTH_MIN, CHAT_WIDTH_MAX } from './chatWidth';
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { m, useReducedMotion } from 'motion/react';
 import ReactMarkdown from 'react-markdown';
@@ -1183,6 +1184,20 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
             role="separator"
             aria-orientation="vertical"
             title="Drag to resize chat"
+            tabIndex={0}
+            aria-label="Resize chat panel"
+            aria-valuenow={Math.round(chatWidthPct)}
+            aria-valuemin={CHAT_WIDTH_MIN}
+            aria-valuemax={CHAT_WIDTH_MAX}
+            onKeyDown={(e) => {
+              if (e.ctrlKey || e.altKey || e.metaKey) return;
+              const v = nextChatWidth(e.key, e.shiftKey, chatWidthPct);
+              if (v !== null) {
+                e.preventDefault();
+                setChatWidthPct(v);
+                try { localStorage.setItem('pal:chat:width', String(v)); } catch { /* no-op */ }
+              }
+            }}
             className="shrink-0 relative group cursor-col-resize select-none"
             style={{ width: 6, background: 'var(--border)' }}
             onMouseDown={(e) => {
