@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from 'react';
 import type { LayerScope, ScreenScope, ShortcutId } from './catalog';
-import { registerMainRegion } from './focus';
+import { registerMainRegion, requestRouteFocus } from './focus';
 import { getVersion, pushLayer, registerShortcut, setScreen, subscribe } from './registry';
 import type { ShortcutHandler } from './registry';
 
@@ -32,6 +32,15 @@ export function useScreenRegion(
   opts?: { placeholder?: boolean },
 ): void {
   const placeholder = !!opts?.placeholder;
+  // Layout cleanups run before React detaches the node, while it can still
+  // hold focus; passive cleanups run after, when activeElement is already body.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !placeholder) return;
+    return () => {
+      if (document.activeElement === el) requestRouteFocus();
+    };
+  }, [ref, placeholder]);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;

@@ -1,11 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AppProviders } from '../AppProviders';
 import { __resetFocus, focusMain, neighbourFor, registerMainRegion, requestRouteFocus } from './focus';
 import { __resetRegistry } from './registry';
 import { useScreenRegion } from './hooks';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 
 afterEach(() => {
   __resetFocus();
@@ -94,5 +94,29 @@ describe('focus regions', () => {
     expect(document.activeElement).toBe(skip);
     await userEvent.keyboard('{Enter}');
     expect(document.activeElement).toBe(document.querySelector('main'));
+  });
+
+  it('a focused placeholder hands focus over through a real React unmount', async () => {
+    let swap: () => void = () => {};
+    function Opening() {
+      const ref = useRef<HTMLDivElement>(null);
+      useScreenRegion('reader', ref, { placeholder: true });
+      return <div ref={ref} tabIndex={-1} data-testid="opening" />;
+    }
+    function Real() {
+      const ref = useRef<HTMLDivElement>(null);
+      useScreenRegion('reader', ref);
+      return <div ref={ref} tabIndex={0} data-testid="real" />;
+    }
+    function Host() {
+      const [ready, setReady] = useState(false);
+      swap = () => setReady(true);
+      return ready ? <Real /> : <Opening />;
+    }
+    render(<Host />);
+    screen.getByTestId('opening').focus();
+    expect(document.activeElement).toBe(screen.getByTestId('opening'));
+    act(() => swap());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('real')));
   });
 });
