@@ -42,6 +42,11 @@ recognition, equation → LaTeX. Output: `<stem>.md` (markdown with `$…$` math
 the regex fallback and for re-chunking. A non-zero exit raises `MinerUError`; job and document are
 marked `failed` with the message.
 
+With `MINERU_API_URL` set (production default `http://mineru-shared:8000`), the CLI is pointed at
+that shared server via `--api-url` instead of a per-extraction `mineru-api` subprocess. An
+unhealthy server at start, or a failure mid-document, falls back to the local subprocess.
+Empty or unset keeps the old behaviour.
+
 **Why.** MinerU gives *real page numbers and a real type per block* — far better than sniffing the
 rendered markdown with regexes. The page number is what makes citation chips say "p. 8" and what
 lets the PDF viewer and structured reader stay in step.

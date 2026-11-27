@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Extraction uses the shared always-on MinerU server when `MINERU_API_URL` is set (production
+  default `http://mineru-shared:8000`), falling back to a local `mineru-api` subprocess when it
+  is unset, empty or unhealthy, or fails mid-document.
+
 ## v3 — Arabic document routing
 
 Version `3.0.0`: 2026-10-12. Feature documentation reconciled with the merged

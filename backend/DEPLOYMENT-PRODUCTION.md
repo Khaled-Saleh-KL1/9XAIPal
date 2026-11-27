@@ -92,6 +92,12 @@ Worth knowing about what it does, since none of it is obvious from the file alon
   extraction, so there's no need for a cloud-VLM fallback. `api` builds from the lighter
   `Dockerfile.lite` instead: it never runs MinerU itself (`celery_worker` does all extraction),
   so its image has no reason to carry torch/OpenCV too.
+- The worker uses the shared always-on MinerU server (`mineru-shared`, its own compose project,
+  external Docker network `mineru_net`, which must exist before this stack starts) via
+  `MINERU_API_URL`, default `http://mineru-shared:8000`. If that server fails its `/health`
+  check at the start of an extraction, or fails mid-document, the worker falls back to its own
+  per-extraction `mineru-api` subprocess (the log says "shared server" or "its own API server").
+  Set `MINERU_API_URL=` (empty) in `.env` to turn the shared server off.
 - `HF_TOKEN` reaches `Dockerfile.mineru`'s `mineru-models-download` step (which runs at *build*
   time, avoiding anonymous Hugging Face rate limits on the ~5GB weight download) via a BuildKit
   build-time **secret**, not a build arg or an environment variable: either of those ends up
