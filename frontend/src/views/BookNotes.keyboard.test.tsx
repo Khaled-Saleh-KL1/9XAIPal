@@ -118,4 +118,81 @@ describe('BookNotes keyboard', () => {
     await new Promise((r) => setTimeout(r, 400));
     expect(document.activeElement).toBe(document.querySelector('.bnotes-add'));
   });
+
+  describe('moving and stacking by keyboard', () => {
+    const posOf = () => JSON.parse(localStorage.getItem('pal:booknotes:p1:pos') ?? '{}');
+    const widthDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    const heightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    beforeEach(() => {
+      localStorage.clear();
+      apiMocks.updatePersonalNote.mockResolvedValue(undefined);
+      apiMocks.putDecks.mockImplementation(async (_id: string, wires: unknown[]) => wires);
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 300 });
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 });
+    });
+    afterEach(() => {
+      if (widthDesc) Object.defineProperty(HTMLElement.prototype, 'clientWidth', widthDesc);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
+      if (heightDesc) Object.defineProperty(HTMLElement.prototype, 'clientHeight', heightDesc);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientHeight;
+    });
+
+    it('M, ArrowRight x2, Enter moves the icon 16px right and saves it', async () => {
+      const user = userEvent.setup();
+      renderNotes();
+      const icon = await screen.findByRole('button', { name: /Note: first note/ });
+      await waitFor(() => expect(icon.style.left).toBe('12px'));
+      icon.focus();
+      await user.keyboard('m{ArrowRight}{ArrowRight}');
+      expect(icon.style.left).toBe('28px');
+      expect(icon.className).toContain('is-dragging');
+      await user.keyboard('{Enter}');
+      expect(posOf().n1).toEqual({ x: 28, y: 68 });
+      expect(icon.className).not.toContain('is-dragging');
+      expect(screen.queryByRole('dialog', { name: 'Note' })).toBeNull();
+      expect(document.activeElement).toBe(icon);
+    });
+
+    it('Shift+Arrow moves 40px and stops at the layer edge', async () => {
+      const user = userEvent.setup();
+      renderNotes();
+      const icon = await screen.findByRole('button', { name: /Note: first note/ });
+      await waitFor(() => expect(icon.style.left).toBe('12px'));
+      icon.focus();
+      await user.keyboard('m{Shift>}{ArrowRight}{/Shift}');
+      expect(icon.style.left).toBe('52px');
+      await user.keyboard('{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}');
+      expect(icon.style.left).toBe('258px');
+      await user.keyboard('{Enter}');
+      expect(posOf().n1.x).toBe(258);
+    });
+
+    it('dropping onto another icon stacks them', async () => {
+      const user = userEvent.setup();
+      renderNotes();
+      const icon = await screen.findByRole('button', { name: /Note: first note/ });
+      await waitFor(() => expect(icon.style.left).toBe('12px'));
+      icon.focus();
+      await user.keyboard('m{Shift>}{ArrowDown}{/Shift}');
+      expect(document.querySelector('.bnotes-icon.is-target')).not.toBeNull();
+      await user.keyboard('{Enter}');
+      expect(apiMocks.putDecks).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(document.querySelectorAll('.bnotes-icon').length).toBe(1));
+      const stack = screen.getByRole('button', { name: /Stack of 2 notes/ });
+      await waitFor(() => expect(document.activeElement).toBe(stack));
+    });
+
+    it('Escape leaves the icon where it was', async () => {
+      const user = userEvent.setup();
+      renderNotes();
+      const icon = await screen.findByRole('button', { name: /Note: first note/ });
+      await waitFor(() => expect(icon.style.left).toBe('12px'));
+      icon.focus();
+      await user.keyboard('m{ArrowRight}{ArrowRight}{Escape}');
+      expect(icon.style.left).toBe('12px');
+      expect(icon.className).not.toContain('is-dragging');
+      expect(posOf().n1).toBeUndefined();
+      expect(apiMocks.putDecks).not.toHaveBeenCalled();
+    });
+  });
 });
