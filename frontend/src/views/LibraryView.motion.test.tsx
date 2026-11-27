@@ -130,6 +130,7 @@ describe('LibraryView motion', () => {
     mocks.listPapers.mockResolvedValue([meta('alpha', 'Alpha paper')]);
     renderLibrary();
     const open = await screen.findByRole('button', { name: 'Open Alpha paper' });
+    expect(screen.getByRole('button', { name: 'Keyboard' })).toBeInTheDocument();
 
     const stage = open.querySelector('.paper-cover-stage');
     expect(stage).not.toBeNull();

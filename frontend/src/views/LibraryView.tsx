@@ -23,6 +23,7 @@ import { BetaBadge } from '../components/BetaBadge';
 import { Pressable, Sheet, usePauseWhenHidden } from '../motion';
 import { useScreenRegion } from '../keyboard/hooks';
 import { calm, gentle, jellyPress, playful, reducedMotionFade } from '../motion/springs';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 interface Props {
   onOpenPaper: (p: Paper) => void;
@@ -591,6 +592,7 @@ export function LibraryView({ onOpenPaper, onUpload, onOpenRawFiles, onOpenDesk,
               Raw files
             </Pressable>
             <ExportWizard papers={papers} />
+            <KeyboardButton />
             <span className="mx-1 h-4 w-px" style={{ background: 'var(--border)' }} />
             <UserMenuInline />
           </div>

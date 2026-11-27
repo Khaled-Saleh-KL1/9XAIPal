@@ -9,6 +9,7 @@ import type { PaperMeta } from '../api';
 import { IconBack } from '../components/Icons';
 import { UserMenuInline } from '../components/UserMenu';
 import { useScreenRegion } from '../keyboard/hooks';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 // ⚠ Bundled from the installed pdfjs-dist, not fetched from unpkg on every
 // open. A live CDN round-trip on the render path added latency to every
@@ -183,6 +184,7 @@ export function PdfViewer({ paper, onBack, onReadStructured, initialPage }: Prop
           >
             <span className="text-[11px]">☐</span> Read structured
           </button>
+          <KeyboardButton />
           <span className="mx-1 h-4 w-px" style={{ background: 'var(--border)' }} />
           <UserMenuInline />
         </div>

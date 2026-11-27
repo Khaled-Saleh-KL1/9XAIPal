@@ -37,6 +37,7 @@ import {
   type PaperMeta,
   type Chapter,
 } from '../api';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 // ── Granular reveal helpers ────────────────────────────────────────────────
 
@@ -948,6 +949,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
           {/* No scope switch: the book's chat is always scoped to the book —
               what has been revealed so far (maxSequenceId) — and reaches for
               the web only when the question asks for it. */}
+          <KeyboardButton />
           <span className="mx-1 h-4 w-px" style={{ background: 'var(--border)' }} />
           <UserMenuInline />
         </div>

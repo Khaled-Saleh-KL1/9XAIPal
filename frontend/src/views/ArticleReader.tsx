@@ -54,6 +54,7 @@ import {
 } from '../lib/revealMode';
 import { formatRelativeTime } from '../lib/time';
 import { createPacer } from '../lib/pacer';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 import {
   askNoteStream,
   createBookmark as createBookmarkApi,
@@ -2242,6 +2243,7 @@ export function ArticleReader({
           </button>
 
           <span className="reader-meta">{Math.round(readProgress * 100)}%</span>
+          <KeyboardButton className="reader-chip" />
           <span className="reader-sep" />
           <UserMenuInline />
         </div>

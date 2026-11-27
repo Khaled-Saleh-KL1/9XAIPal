@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { ConfirmProvider } from './components/ConfirmDialog';
 import { ImageLightbox } from './components/ImageLightbox';
+import { KeyboardGuideHost } from './keyboard/KeyboardGuide';
 import { SkipLink } from './keyboard/SkipLink';
 import { installModalityTracker } from './keyboard/modality';
 import { MotionRoot } from './motion';
@@ -24,6 +25,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
         {/* Mounted once at the root: it listens for clicks on any content
             image anywhere in the app rather than being wired per view. */}
         <ImageLightbox />
+        <KeyboardGuideHost />
       </ConfirmProvider>
     </MotionRoot>
   );

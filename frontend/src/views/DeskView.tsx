@@ -42,6 +42,7 @@ import {
   type StudyPaper,
   type StudyTurn,
 } from '../api';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 /**
  * The desk: a place to work on papers without opening them.
@@ -600,7 +601,8 @@ export function DeskView({
             ? 'read across papers without opening them'
             : 'notes that outlived the question'}
         </span>
-        <div style={{ marginLeft: 'auto' }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <KeyboardButton />
           <UserMenuInline />
         </div>
       </header>

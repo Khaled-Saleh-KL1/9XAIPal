@@ -6,6 +6,7 @@ import { UserMenuInline } from '../components/UserMenu';
 import { displayTitle } from '../lib/titles';
 import { useScreenRegion } from '../keyboard/hooks';
 import { readRawFrameAnchor, scrollRawFrameToAnchor } from '../lib/rawFrameSync';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 interface Props {
   paper: PaperMeta;
@@ -104,6 +105,7 @@ export function RawArticleViewer({ paper, onBack, onReadStructured, anchors }: P
           >
             <span className="text-[11px]">☐</span> Read structured
           </button>
+          <KeyboardButton />
           <span className="mx-1 h-4 w-px" style={{ background: 'var(--border)' }} />
           <UserMenuInline />
         </div>

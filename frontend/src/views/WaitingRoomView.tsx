@@ -6,6 +6,7 @@ import { usePauseWhenHidden } from '../motion/usePauseWhenHidden';
 import { calm } from '../motion/springs';
 import { RollingNumber } from '../motion/RollingNumber';
 import { useScreenRegion } from '../keyboard/hooks';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 /**
  * Shown when someone is logged in but the site is at its concurrent-active-
@@ -62,6 +63,9 @@ export function WaitingRoomView() {
           }}
         >
           <div className="flex min-w-0 flex-col items-start px-6 py-8 sm:px-10 sm:py-11">
+            <div className="mb-4 self-end">
+              <KeyboardButton />
+            </div>
             <div
               className="mb-6 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em]"
               style={{ color: 'var(--accent)', borderColor: 'color-mix(in oklch, var(--accent) 28%, var(--border))', background: 'var(--bg-2)' }}

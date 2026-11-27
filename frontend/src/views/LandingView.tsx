@@ -10,6 +10,7 @@ import { BuiltBy } from './landing/BuiltBy';
 import { Footer } from './landing/Footer';
 import './landing/landing.css';
 import { useScreenRegion } from '../keyboard/hooks';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 export type LandingViewProps = {
   signedIn: boolean;
@@ -48,6 +49,7 @@ export function LandingView({ signedIn, onRequestAuth, onOpenLibrary }: LandingV
             <Pressable className="landing-nav-link" onClick={() => scrollTo('built-by')}>{BUILT_BY_TITLE}</Pressable>
           </nav>
           <div className="landing-top-actions">
+            <KeyboardButton />
             <Pressable as="a" className="landing-github-link" href={LINKS.repo} target="_blank" rel="noopener noreferrer">{NAVIGATION.github}</Pressable>
             {signedIn ? (
               <Pressable className="landing-library-button" onClick={onOpenLibrary}>{NAVIGATION.openLibrary}</Pressable>
