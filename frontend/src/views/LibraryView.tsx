@@ -668,7 +668,6 @@ export function LibraryView({ onOpenPaper, onUpload, onOpenRawFiles, onOpenDesk,
                   background: 'var(--bg-2)',
                   border: '1px solid var(--border)',
                   color: 'var(--fg)',
-                  outline: 'none',
                 }}
               />
             </div>

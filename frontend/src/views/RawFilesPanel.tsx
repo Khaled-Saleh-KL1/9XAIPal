@@ -131,7 +131,6 @@ export function RawFilesPanel({ papers, open, onClose, onOpenPdf }: Props) {
                 background: 'var(--bg-2)',
                 border: '1px solid var(--border)',
                 color: 'var(--fg)',
-                outline: 'none',
               }}
             />
           </div>

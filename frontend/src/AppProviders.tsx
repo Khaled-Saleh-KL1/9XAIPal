@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { ConfirmProvider } from './components/ConfirmDialog';
 import { ImageLightbox } from './components/ImageLightbox';
+import { installModalityTracker } from './keyboard/modality';
 import { MotionRoot } from './motion';
 
 /**
@@ -13,6 +14,7 @@ import { MotionRoot } from './motion';
  * its Delete button already had focus.
  */
 export function AppProviders({ children }: { children: ReactNode }) {
+  useEffect(() => installModalityTracker(), []);
   return (
     <MotionRoot>
       <ConfirmProvider>

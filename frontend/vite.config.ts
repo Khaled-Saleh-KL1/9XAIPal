@@ -48,5 +48,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // focusStyles.test.ts reads index.css as raw text; vitest blanks CSS otherwise.
+    css: { include: [/index\.css/] },
   },
 });

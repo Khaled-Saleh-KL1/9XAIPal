@@ -1242,7 +1242,6 @@ function UploadKindModal({
                   background: 'var(--bg-2)',
                   border: `1px solid ${error ? 'var(--accent)' : 'var(--border)'}`,
                   color: 'var(--fg)',
-                  outline: 'none',
                 }}
               />
               {error && (

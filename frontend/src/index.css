@@ -30,6 +30,8 @@
      one: the same 10% black that reads as a shadow on paper is invisible
      against a near-black page. */
   --scroll-cue:    rgba(0, 0, 0, 0.14);
+  /* Keyboard focus ring: >= 3:1 against --bg, --bg-2 and --bg-3. */
+  --focus-ring:    oklch(0.52  0.16  38);
 }
 
 .dark {
@@ -50,6 +52,18 @@
   --deck:          oklch(0.73  0.11 270);
   --deck-soft:     oklch(0.28  0.05 270);
   --scroll-cue:    rgba(0, 0, 0, 0.55);
+  --focus-ring:    oklch(0.74  0.13  50);
+}
+
+/* One ring for every keyboard-focusable thing. Never :focus, so a mouse click
+   draws nothing. Text fields match :focus-visible even on click, so they only
+   get it once the user is navigating by keyboard (see keyboard/modality.ts). */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+html:not([data-modality='keyboard']) :is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=range],[type=file],[type=color],[type=image]), textarea, select, [contenteditable]):focus-visible {
+  outline: none;
 }
 
 html, body, #root {
@@ -107,7 +121,7 @@ body {
 /* Focus is drawn on the card, not on the inner target, so the ring follows the
    border radius and does not cut across the cover. */
 .paper-card:has(.paper-open:focus-visible) {
-  border-color: var(--accent);
+  border-color: var(--focus-ring);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 /* The card being renamed is not clickable. */
@@ -261,7 +275,6 @@ body {
   border: 1px solid var(--accent);
   border-radius: 6px;
   padding: 4px 7px;
-  outline: none;
 }
 
 .paper-meta {
@@ -479,7 +492,7 @@ body {
 .shelf-new { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .shelf-new input {
   flex: 1; min-width: 0; padding: 8px 10px; border-radius: 9px; font-size: 13px;
-  background: var(--bg-2); border: 1px solid var(--border); color: var(--fg); outline: none;
+  background: var(--bg-2); border: 1px solid var(--border); color: var(--fg);
 }
 .shelf-new input:focus { border-color: var(--accent); }
 .shelf-new .confirm-go { padding: 8px 12px; font-size: 12.5px; white-space: nowrap; }
@@ -769,7 +782,6 @@ body {
   color: var(--fg);
   background: var(--bg-2);
   border: 1px solid var(--border);
-  outline: none;
 }
 .bnotes-box-text:focus { border-color: var(--accent); }
 .bnotes-box-foot {
@@ -1101,7 +1113,6 @@ body {
   border: 1px solid var(--accent);
   border-radius: 6px;
   padding: 2px 6px;
-  outline: none;
 }
 .reader-bar-right {
   margin-left: auto;
@@ -1319,7 +1330,6 @@ body {
   background: var(--bg-2);
   border: 1px solid var(--border);
   border-radius: 7px;
-  outline: none;
   transition: border-color 140ms ease;
 }
 .marg-search:focus { border-color: var(--accent); }
@@ -1406,7 +1416,8 @@ body {
   opacity: 0;
   transition: opacity 130ms ease, color 130ms ease;
 }
-.marg-row.is-bookmark:hover .marg-row-drop { opacity: 1; }
+.marg-row.is-bookmark:hover .marg-row-drop,
+.marg-row.is-bookmark:focus-within .marg-row-drop { opacity: 1; }
 .marg-row-drop:hover { color: #c0392b; }
 .marg-empty {
   padding: 26px 12px;
@@ -1655,7 +1666,8 @@ body {
   transform: translateY(3px);
   transition: opacity 140ms ease, transform 140ms ease, border-color 140ms ease;
 }
-.article-figure:hover .article-figure-ask { opacity: 1; transform: translateY(0); }
+.article-figure:hover .article-figure-ask,
+.article-figure:focus-within .article-figure-ask { opacity: 1; transform: translateY(0); }
 .article-figure-ask:hover { border-color: var(--accent); color: var(--accent); }
 .article-caption {
   margin-top: 12px;
@@ -1704,7 +1716,8 @@ body {
   transform: translateY(3px);
   transition: opacity 140ms ease, transform 140ms ease, border-color 140ms ease, color 140ms ease;
 }
-.article-math:hover .article-math-ask { opacity: 1; transform: translateY(0); }
+.article-math:hover .article-math-ask,
+.article-math:focus-within .article-math-ask { opacity: 1; transform: translateY(0); }
 .article-math-ask:hover { border-color: var(--accent); color: var(--accent); }
 /* ── Tables: their own scroll box, not a squeezed-to-fit grid ──────────────
    A paper's tables are the one part of it that is genuinely not the width of
@@ -1832,6 +1845,7 @@ body {
   transition: opacity 140ms ease, transform 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .article-table:hover .article-table-ask,
+.article-table:focus-within .article-table-ask,
 .article-table-ask:focus-visible { opacity: 1; transform: translateY(0); }
 .article-table-ask:hover { border-color: var(--accent); color: var(--accent); }
 .article-code .md-body { font-size: 14px; }
@@ -2069,7 +2083,8 @@ body {
 .card-grip.is-inert { cursor: default; opacity: 0; touch-action: auto; }
 .note-card:hover .card-grip,
 .deck:hover .card-grip,
-.note-card:focus-within .card-grip { opacity: 1; }
+.note-card:focus-within .card-grip,
+.deck:focus-within .card-grip { opacity: 1; }
 /* On a touch screen there is no hover to reveal it, so it simply stays. */
 @media (hover: none) {
   .card-grip { opacity: 0.6; }
@@ -2216,7 +2231,8 @@ body {
 .note-actions button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .note-actions button:disabled { opacity: 0.45; }
 .note-actions-quiet { opacity: 0.35; transition: opacity 160ms ease; }
-.note-card:hover .note-actions-quiet { opacity: 1; }
+.note-card:hover .note-actions-quiet,
+.note-card:focus-within .note-actions-quiet { opacity: 1; }
 /* Move-to-other-margin control. Deliberately a plain arrow: it is a spatial
    action, and an arrow says where the card is going better than a word can. */
 .note-flip {
@@ -2236,7 +2252,6 @@ body {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 6px 8px;
-  outline: none;
   cursor: pointer;
   transition: border-color 140ms ease;
 }
@@ -2298,7 +2313,6 @@ body {
   border: 1px solid var(--border);
   border-radius: 7px;
   padding: 9px 11px;
-  outline: none;
   transition: border-color 140ms ease;
 }
 .note-card textarea:focus { border-color: var(--accent); }
@@ -2367,7 +2381,8 @@ body {
    toggles a surface, and the filled state says that surface is open. */
 .panel-fab { display: flex; align-items: center; gap: 8px; }
 .panel-fab-glyph { font-size: 11px; opacity: 0.65; }
-.panel-fab:hover .panel-fab-glyph { opacity: 1; }
+.panel-fab:hover .panel-fab-glyph,
+.panel-fab:focus-within .panel-fab-glyph { opacity: 1; }
 .panel-fab.is-on {
   border-color: var(--accent);
   color: var(--accent-fg);
@@ -2864,6 +2879,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   transition: opacity 160ms ease;
 }
 .deck:hover .deck-foot,
+.deck:focus-within .deck-foot,
 .note-card.is-deck:focus-within .deck-foot { opacity: 1; }
 .deck-foot button {
   font-size: 10.5px;
@@ -2890,7 +2906,6 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   background: var(--bg);
   border: 1px solid var(--deck);
   border-radius: 7px;
-  outline: none;
 }
 .note-card.is-deck:focus-visible { outline: 2px solid var(--deck); outline-offset: 2px; }
 
@@ -3173,7 +3188,8 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   color: var(--muted);
   transition: opacity 120ms ease, color 120ms ease;
 }
-.rail-paper:hover .rail-paper-drop { opacity: 1; }
+.rail-paper:hover .rail-paper-drop,
+.rail-paper:focus-within .rail-paper-drop { opacity: 1; }
 .rail-paper-drop:hover { color: #c0392b; }
 .rail-actions {
   display: flex;
@@ -3204,7 +3220,6 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   border: 1px solid var(--accent);
   background: var(--bg);
   color: var(--fg);
-  outline: none;
 }
 
 /* ── Chat ── */
@@ -3386,7 +3401,6 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 11px 13px;
-  outline: none;
   transition: border-color 140ms ease;
 }
 .chat-composer textarea:focus { border-color: var(--accent); }
@@ -3769,7 +3783,8 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
 .sticky-swatch.tone-plain  { --tone: var(--bg-3); }
 .sticky-swatch.is-on { outline: 1.5px solid var(--fg); outline-offset: 1px; }
 .sticky-drop { font-size: 14px; line-height: 1; color: var(--faint); opacity: 0; transition: opacity 140ms ease; }
-.sticky:hover .sticky-drop { opacity: 1; }
+.sticky:hover .sticky-drop,
+.sticky:focus-within .sticky-drop { opacity: 1; }
 .sticky-drop:hover { color: #c0392b; }
 
 .sticky-body { cursor: text; min-height: 20px; }
@@ -3788,7 +3803,6 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   border: 1px solid color-mix(in oklab, var(--fg), transparent 82%);
   border-radius: 6px;
   padding: 6px 8px;
-  outline: none;
 }
 /* ⚠ min-width:0 and the overflow rules are load-bearing. A paper label is a
    full paper title, and a flex/grid child defaults to min-width:auto, so
@@ -3840,7 +3854,6 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   background: var(--bg-2);
   border: 1px solid var(--border);
   color: var(--fg);
-  outline: none;
   transition: border-color 140ms ease;
 }
 .wall-search:focus { border-color: var(--accent); }
@@ -4175,7 +4188,6 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   background: var(--bg);
   border: 1px solid var(--border);
   color: var(--fg);
-  outline: none;
 }
 .picker-search:focus { border-color: var(--accent); }
 .picker-chosen, .picker-available { list-style: none; margin: 0; padding: 0; }

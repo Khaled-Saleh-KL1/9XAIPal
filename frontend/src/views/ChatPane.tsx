@@ -828,7 +828,6 @@ export function ChatPane({ paperId, currentSequenceOrder, revealedCount, maxSequ
             style={{
               color: 'var(--fg)',
               maxHeight: `${MAX_TEXTAREA_HEIGHT}px`,
-              outline: 'none',
             }}
           />
           <Pressable

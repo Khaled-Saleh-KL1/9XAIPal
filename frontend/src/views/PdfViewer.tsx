@@ -135,7 +135,7 @@ export function PdfViewer({ paper, onBack, onReadStructured, initialPage }: Prop
               if (!isNaN(val)) goToPage(val);
             }}
             className="w-8 text-center text-[12px] font-mono py-1 rounded"
-            style={{ background: 'var(--bg-2)', border: '1px solid var(--border)', color: 'var(--fg)', outline: 'none' }}
+            style={{ background: 'var(--bg-2)', border: '1px solid var(--border)', color: 'var(--fg)' }}
           />
           <span className="text-[12px] font-mono" style={{ color: 'var(--muted)' }}>
             / {numPages || paper.page_count || '?'}
