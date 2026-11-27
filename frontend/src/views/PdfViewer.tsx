@@ -10,6 +10,7 @@ import { IconBack } from '../components/Icons';
 import { UserMenuInline } from '../components/UserMenu';
 import { useScreenRegion } from '../keyboard/hooks';
 import { KeyboardButton } from '../keyboard/KeyboardButton';
+import { isTypingTarget } from '../keyboard/dom';
 
 // ⚠ Bundled from the installed pdfjs-dist, not fetched from unpkg on every
 // open. A live CDN round-trip on the render path added latency to every
@@ -79,7 +80,20 @@ export function PdfViewer({ paper, onBack, onReadStructured, initialPage }: Prop
   );
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden" style={{ background: 'var(--bg)' }}>
+    <div
+      className="h-screen flex flex-col overflow-hidden"
+      style={{ background: 'var(--bg)' }}
+      onKeyDown={(e) => {
+        if (isTypingTarget(e.target)) return;
+        if (e.key === 'PageUp') {
+          e.preventDefault();
+          goToPage(currentPage - 1);
+        } else if (e.key === 'PageDown') {
+          e.preventDefault();
+          goToPage(currentPage + 1);
+        }
+      }}
+    >
       {/* ── Top bar ── */}
       <header
         className="shrink-0 px-3 sm:px-6 h-13 py-2.5 flex items-center gap-2 sm:gap-4"
