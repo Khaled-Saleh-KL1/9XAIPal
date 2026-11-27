@@ -13,6 +13,7 @@ import { textDirection } from '../lib/documentDirection';
 import { playful, Pressable, reducedMotionFade } from '../motion';
 import { StreamingCaret } from './StreamingCaret';
 import { AnswerViewport } from '../components/AnswerViewport';
+import { useMenuKeys } from '../keyboard/useMenuKeys';
 
 /**
  * The desk's chat.
@@ -499,19 +500,20 @@ function ConversationSwitch({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
+    return () => window.removeEventListener('mousedown', onDown);
   }, [open]);
+  const onMenuKeyDown = useMenuKeys({ open, menuRef: listRef, triggerRef, close: () => setOpen(false) });
 
   return (
     <div ref={ref} className="chat-convs">
       {conversations.length > 0 && (
-        <button type="button" className="chat-convs-toggle" onClick={() => setOpen((v) => !v)} title="Switch chat" aria-expanded={open}>
+        <button ref={triggerRef} type="button" className="chat-convs-toggle" onClick={() => setOpen((v) => !v)} title="Switch chat" aria-expanded={open}>
           Chats · {conversations.length} <span aria-hidden="true">▾</span>
         </button>
       )}
@@ -525,7 +527,7 @@ function ConversationSwitch({
         + New chat
       </button>
       {open && (
-        <div className="chat-convs-list" role="menu">
+        <div ref={listRef} className="chat-convs-list" role="menu" onKeyDown={onMenuKeyDown}>
           <div className="chat-convs-head">This scope · {conversations.length} chat{conversations.length !== 1 ? 's' : ''}</div>
           <div className="chat-convs-scroll thin-scroll">
             {conversations.map((c) => {
