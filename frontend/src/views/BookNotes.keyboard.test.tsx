@@ -108,10 +108,14 @@ describe('BookNotes keyboard', () => {
     await user.click(confirmBtn);
     const second = screen.getByRole('button', { name: /Note: second note/ });
     await waitFor(() => expect(document.activeElement).toBe(second));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(document.activeElement).toBe(second);
 
     await user.keyboard('{Enter}');
     await user.click(await screen.findByRole('button', { name: 'Delete' }));
     await user.click(document.querySelector<HTMLElement>('.confirm-go')!);
     await waitFor(() => expect(document.activeElement).toBe(document.querySelector('.bnotes-add')));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(document.activeElement).toBe(document.querySelector('.bnotes-add'));
   });
 });

@@ -368,11 +368,9 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
       const remaining = notes.filter((n) => n.id !== note.id);
       setNotes(remaining);
       setDecks(reconcileDecks(previousDecks, new Set(), new Set(remaining.map((n) => n.id))));
+      // The closing box's trap returns focus to openerRef, so point it at the target.
+      openerRef.current = next ?? layerRef.current?.querySelector<HTMLElement>('.bnotes-add') ?? null;
       setOpenId(null);
-      setTimeout(() => {
-        const target = next?.isConnected ? next : layerRef.current?.querySelector<HTMLElement>('.bnotes-add');
-        target?.focus();
-      }, 0);
       try {
         await deletePersonalNote(paperId, note.id);
       } catch {
