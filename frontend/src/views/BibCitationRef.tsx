@@ -166,7 +166,9 @@ export function BibCitationRef({
       className="cite-wrap"
       ref={wrapRef}
       onBlur={(e) => {
-        if (e.relatedTarget && !wrapRef.current?.contains(e.relatedTarget as Node)) setOpen(false);
+        const next = e.relatedTarget as Element | null;
+        // The lightbox opened from an image in the popover takes focus; the popover stays open under it.
+        if (next && !wrapRef.current?.contains(next) && !next.closest('.lightbox-backdrop')) setOpen(false);
       }}
     >
       <Pressable

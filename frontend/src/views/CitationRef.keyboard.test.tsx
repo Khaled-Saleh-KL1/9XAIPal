@@ -13,6 +13,7 @@ vi.mock('../api', async (importOriginal) => ({
 }));
 
 import { CitationRef } from './CitationRef';
+import { ImageLightbox } from '../components/ImageLightbox';
 import { BibCitationRef } from './BibCitationRef';
 import type { ReferenceEntry } from '../api';
 
@@ -57,6 +58,26 @@ describe('CitationRef keyboard', () => {
     await user.tab();
     expect(screen.getByRole('button', { name: 'After' })).toHaveFocus();
     await waitFor(() => expect(screen.queryByText('Quoted passage.')).not.toBeInTheDocument());
+  });
+
+  it('a lightbox opened from an image in the popover takes focus without closing the popover', async () => {
+    mocks.getChunk.mockResolvedValueOnce({ content_markdown: '![Cited figure](/figure.png)' });
+    render(<MotionRoot><ImageLightbox /><CitationRef cite={cite} /></MotionRoot>);
+    fireEvent.click(screen.getByRole('button', { name: 'P2:41' }));
+    const image = await screen.findByAltText('Cited figure');
+    Object.defineProperty(image, 'naturalWidth', { configurable: true, value: 120 });
+    fireEvent.load(image);
+    expect(image).toHaveAttribute('tabindex', '0');
+    image.focus();
+
+    fireEvent.keyDown(image, { key: 'Enter' });
+    expect(await screen.findByRole('dialog', { name: 'Cited figure' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'P2:41' })).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('.lightbox-backdrop')).toBeNull());
+    expect(screen.getByRole('button', { name: 'P2:41' })).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(image).toHaveFocus());
   });
 
   it('unmounting an open popover restores screen shortcuts', async () => {
