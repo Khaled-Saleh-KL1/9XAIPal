@@ -9,6 +9,7 @@ import { Journey } from './landing/Journey';
 import { BuiltBy } from './landing/BuiltBy';
 import { Footer } from './landing/Footer';
 import './landing/landing.css';
+import { useScreenRegion } from '../keyboard/hooks';
 
 export type LandingViewProps = {
   signedIn: boolean;
@@ -20,6 +21,8 @@ export function LandingView({ signedIn, onRequestAuth, onOpenLibrary }: LandingV
   const [persona, setPersona] = useState<Persona>('student');
   const [compact, setCompact] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  useScreenRegion('landing', mainRef);
   const reducedMotion = useReducedMotion();
   const { scrollY } = useScroll({ container: pageRef });
   useMotionValueEvent(scrollY, 'change', (value) => setCompact(value > 24));
@@ -55,7 +58,7 @@ export function LandingView({ signedIn, onRequestAuth, onOpenLibrary }: LandingV
         </div>
       </header>
 
-      <main className="landing-main">
+      <main className="landing-main" ref={mainRef} tabIndex={-1}>
         <Hero
           signedIn={signedIn}
           onRequestAuth={requestAuth}

@@ -18,6 +18,7 @@ import { UserMenuInline } from '../components/UserMenu';
 import { TitleEditor } from '../components/TitleEditor';
 import { useConfirm } from '../components/ConfirmDialog';
 import { ChatPane } from './ChatPane';
+import { useScreenRegion } from '../keyboard/hooks';
 import { BookNotes } from './BookNotes';
 import { calm, reducedMotionFade } from '../motion/springs';
 import { PageMapProvider, useFetchedPageMap } from '../lib/pageMap';
@@ -162,6 +163,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
     : null;
 
   const readerRef = useRef<HTMLDivElement>(null);
+  useScreenRegion('book', readerRef);
   const dPressed = useRef(false);
 
   // ── Resizable split: chat-pane width as a percentage of the layout area.
@@ -980,7 +982,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
                 }
           }
         >
-          <div ref={readerRef} className="flex-1 overflow-y-auto thin-scroll">
+          <div ref={readerRef} tabIndex={0} className="flex-1 overflow-y-auto thin-scroll">
             <div className="max-w-[680px] mx-auto px-10 pt-16 pb-40">
 
               {/* paper meta: driven by real backend data */}

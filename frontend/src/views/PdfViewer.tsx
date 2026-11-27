@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
@@ -8,6 +8,7 @@ import { displayTitle } from '../lib/titles';
 import type { PaperMeta } from '../api';
 import { IconBack } from '../components/Icons';
 import { UserMenuInline } from '../components/UserMenu';
+import { useScreenRegion } from '../keyboard/hooks';
 
 // ⚠ Bundled from the installed pdfjs-dist, not fetched from unpkg on every
 // open. A live CDN round-trip on the render path added latency to every
@@ -27,6 +28,8 @@ interface Props {
 }
 
 export function PdfViewer({ paper, onBack, onReadStructured, initialPage }: Props) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  useScreenRegion('raw', contentRef);
   const [numPages, setNumPages] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState(initialPage || 1);
   const [scale, setScale] = useState(1.0);
@@ -186,7 +189,7 @@ export function PdfViewer({ paper, onBack, onReadStructured, initialPage }: Prop
       </header>
 
       {/* ── PDF content ── */}
-      <div className="flex-1 overflow-auto flex justify-center" style={{ background: '#f0ede8' }}>
+      <div ref={contentRef} tabIndex={0} className="flex-1 overflow-auto flex justify-center" style={{ background: '#f0ede8' }}>
         <div className="py-8">
           <Document
             file={pdfFile}

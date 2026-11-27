@@ -23,6 +23,7 @@ import { isPdfFile, pickFirstPdf } from './lib/pdfFiles';
 const PdfViewer = lazy(() =>
   import('./views/PdfViewer').then((m) => ({ default: m.PdfViewer })),
 );
+import { requestRouteFocus } from './keyboard/focus';
 import { RawArticleViewer } from './views/RawArticleViewer';
 import { uploadPaper, importArticleUrl, getPaperProgress, listPapers, getPaper, deletePaper, pageToSequence, confirmArabicWritingStyle, QueueFullError, type PaperMeta, type DocKind, type ArabicWritingStyle } from './api';
 import { IconDoc, IconLink, IconUpload } from './components/Icons';
@@ -666,6 +667,31 @@ export function App() {
     // mid-upload returns to the library, not a half-baked processing state.
   }, [user, welcome, route, activePaperId, viewingPdf, deskScope, deskPage]);
 
+  const pageTransitionKey = route === 'reading'
+    ? `reading:${activePaperId || activePaper?.id || ''}`
+    : route === 'pdf-viewer'
+    ? `pdf:${viewingPdf?.id || ''}`
+    : route === 'desk'
+    ? `desk:${deskScope}:${deskPage}`
+    : 'library';
+
+  const screenKey = authLoading
+    ? null
+    : !user
+    ? 'landing'
+    : welcome
+    ? 'welcome'
+    : !admitted
+    ? 'waiting'
+    : pageTransitionKey;
+  const prevScreenKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (prevScreenKey.current !== null && screenKey !== null && prevScreenKey.current !== screenKey) {
+      requestRouteFocus();
+    }
+    if (screenKey !== null) prevScreenKey.current = screenKey;
+  }, [screenKey]);
+
   // Gated below all hooks (not an early return above them), since every hook in
   // this component must run unconditionally on every render regardless of
   // auth state, or their call order would change between renders.
@@ -694,14 +720,6 @@ export function App() {
   if (!admitted) {
     return <WaitingRoomView />;
   }
-
-  const pageTransitionKey = route === 'reading'
-    ? `reading:${activePaperId || activePaper?.id || ''}`
-    : route === 'pdf-viewer'
-    ? `pdf:${viewingPdf?.id || ''}`
-    : route === 'desk'
-    ? `desk:${deskScope}:${deskPage}`
-    : 'library';
 
   return (
     <>

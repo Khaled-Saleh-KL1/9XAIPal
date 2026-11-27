@@ -4468,3 +4468,19 @@ button img,
   }
   .upload-pdf-drop-zone { transition: none; }
 }
+
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1000;
+  transform: translateY(-200%);
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.skip-link:focus-visible { transform: none; }
+[data-screen-region]:focus-visible { outline-offset: -2px; }

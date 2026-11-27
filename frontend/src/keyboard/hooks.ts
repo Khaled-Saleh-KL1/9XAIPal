@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import type { LayerScope, ShortcutId } from './catalog';
-import { getVersion, pushLayer, registerShortcut, subscribe } from './registry';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from 'react';
+import type { LayerScope, ScreenScope, ShortcutId } from './catalog';
+import { registerMainRegion } from './focus';
+import { getVersion, pushLayer, registerShortcut, setScreen, subscribe } from './registry';
 import type { ShortcutHandler } from './registry';
 
 export function useShortcut(id: ShortcutId, handler: ShortcutHandler, enabled = true): void {
@@ -23,4 +24,22 @@ export function useLayer(active: boolean, onEscape: () => void, scope?: LayerSco
 
 export function useRegistryVersion(): number {
   return useSyncExternalStore(subscribe, getVersion);
+}
+
+export function useScreenRegion(
+  scope: ScreenScope,
+  ref: RefObject<HTMLElement | null>,
+  opts?: { placeholder?: boolean },
+): void {
+  const placeholder = !!opts?.placeholder;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const releaseScreen = setScreen(scope);
+    const releaseRegion = registerMainRegion(el, { placeholder });
+    return () => {
+      releaseRegion();
+      releaseScreen();
+    };
+  }, [scope, ref, placeholder]);
 }

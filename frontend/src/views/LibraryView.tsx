@@ -21,6 +21,7 @@ import { confirmArabicWritingStyle, listPapers, deletePaper, renamePaper, setPap
 import { ArabicOcrStatus } from '../components/ArabicOcrStatus';
 import { BetaBadge } from '../components/BetaBadge';
 import { Pressable, Sheet, usePauseWhenHidden } from '../motion';
+import { useScreenRegion } from '../keyboard/hooks';
 import { calm, gentle, jellyPress, playful, reducedMotionFade } from '../motion/springs';
 
 interface Props {
@@ -102,6 +103,8 @@ function PresenceAwarePaper({ children, ...props }: ComponentProps<typeof m.div>
 
 export function LibraryView({ onOpenPaper, onUpload, onOpenRawFiles, onOpenDesk, layout, setLayout, refreshToken }: Props) {
   const confirm = useConfirm();
+  const mainRef = useRef<HTMLElement>(null);
+  useScreenRegion('library', mainRef);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('recent');
   // Which doc_kind chips are active. Empty = no filter, show everything —
@@ -750,7 +753,7 @@ export function LibraryView({ onOpenPaper, onUpload, onOpenRawFiles, onOpenDesk,
       </div>
 
       {/* ── Scrollable papers ── */}
-      <main className="flex-1 min-h-0 overflow-y-auto thin-scroll">
+      <main ref={mainRef} tabIndex={-1} className="flex-1 min-h-0 overflow-y-auto thin-scroll">
         <div className="max-w-[1240px] mx-auto px-8 py-6 pb-10">
           <AnimatePresence initial={false}>
             {notice && (

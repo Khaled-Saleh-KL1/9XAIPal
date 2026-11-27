@@ -1,0 +1,98 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it } from 'vitest';
+import { AppProviders } from '../AppProviders';
+import { __resetFocus, focusMain, neighbourFor, registerMainRegion, requestRouteFocus } from './focus';
+import { __resetRegistry } from './registry';
+import { useScreenRegion } from './hooks';
+import { useRef } from 'react';
+
+afterEach(() => {
+  __resetFocus();
+  __resetRegistry();
+  document.body.innerHTML = '';
+});
+
+function makeRegion(): HTMLElement {
+  const el = document.createElement('div');
+  el.tabIndex = -1;
+  document.body.appendChild(el);
+  return el;
+}
+
+describe('focus regions', () => {
+  it('focusMain focuses the latest registered region', () => {
+    const a = makeRegion();
+    const b = makeRegion();
+    registerMainRegion(a);
+    registerMainRegion(b);
+    expect(focusMain()).toBe(true);
+    expect(document.activeElement).toBe(b);
+    expect(b.hasAttribute('data-screen-region')).toBe(true);
+  });
+
+  it('focusMain returns false with no region', () => {
+    expect(focusMain()).toBe(false);
+  });
+
+  it('a route request focuses the region present on the next frame', async () => {
+    const a = makeRegion();
+    const b = makeRegion();
+    const offA = registerMainRegion(a);
+    requestRouteFocus();
+    offA();
+    registerMainRegion(b);
+    await waitFor(() => expect(document.activeElement).toBe(b));
+  });
+
+  it('registering without a request does not move focus', async () => {
+    const a = makeRegion();
+    registerMainRegion(a);
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    expect(document.activeElement).not.toBe(a);
+  });
+
+  it('a focused placeholder hands focus to the region that replaces it', async () => {
+    const p = makeRegion();
+    const off = registerMainRegion(p, { placeholder: true });
+    p.focus();
+    off();
+    const real = makeRegion();
+    registerMainRegion(real);
+    await waitFor(() => expect(document.activeElement).toBe(real));
+  });
+
+  it('an unfocused placeholder does not hand off', async () => {
+    const p = makeRegion();
+    const off = registerMainRegion(p, { placeholder: true });
+    off();
+    const real = makeRegion();
+    registerMainRegion(real);
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    expect(document.activeElement).not.toBe(real);
+  });
+
+  it('neighbourFor returns the next match, else the previous, else null', () => {
+    document.body.innerHTML = '<ul><li class="i" id="a"></li><li class="i" id="b"></li><li class="i" id="c"></li></ul>';
+    const $ = (id: string) => document.getElementById(id)!;
+    expect(neighbourFor($('a'), '.i')).toBe($('b'));
+    expect(neighbourFor($('b'), '.i')).toBe($('c'));
+    expect(neighbourFor($('c'), '.i')).toBe($('b'));
+    document.body.innerHTML = '<ul><li class="i" id="a"></li></ul>';
+    expect(neighbourFor($('a'), '.i')).toBeNull();
+  });
+
+  it('SkipLink is the first Tab stop and moves focus to the main region', async () => {
+    function Stub() {
+      const ref = useRef<HTMLElement>(null);
+      useScreenRegion('library', ref);
+      return <main ref={ref} tabIndex={-1}><button>inside</button></main>;
+    }
+    render(<AppProviders><Stub /></AppProviders>);
+    await userEvent.tab();
+    const skip = screen.getByRole('button', { name: 'Skip to content' });
+    expect(document.activeElement).toBe(skip);
+    await userEvent.keyboard('{Enter}');
+    expect(document.activeElement).toBe(document.querySelector('main'));
+  });
+});

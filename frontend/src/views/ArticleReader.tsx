@@ -9,6 +9,7 @@ import { bestMatchIndex, makeAnchor } from '../lib/textAnchor';
 import { lastReadSequence, saveReadingPosition, shouldRestorePosition } from '../lib/readingPosition';
 import { ArticleBlock } from './ArticleBlock';
 import { ExtractorPill } from './BookReadingView';
+import { useScreenRegion } from '../keyboard/hooks';
 import { AskComposer, type ComposerTarget } from './AskComposer';
 import { NoteCardView, PendingNoteCard, type NoteGroup, type PendingNote } from './NoteCard';
 import {
@@ -297,6 +298,7 @@ export function ArticleReader({
   const [pill, setPill] = useState<{ top: number; left: number } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  useScreenRegion('reader', scrollRef);
   const articleRef = useRef<HTMLDivElement>(null);
   // Note: the gutters need no refs. Cards are positioned against the ARTICLE's
   // top edge, and both gutters are grid items in the same row as the article,
@@ -2279,7 +2281,7 @@ export function ArticleReader({
 
       <Toast notice={notice} onDismiss={() => setNotice(null)} />
 
-      <div className="reader-scroll thin-scroll" ref={scrollRef} onScroll={onScroll}>
+      <div className="reader-scroll thin-scroll" ref={scrollRef} tabIndex={0} onScroll={onScroll}>
         {loadError && <div className="reader-notice is-error">{loadError}</div>}
 
         {doc && doc.blocks.length === 0 && !loadError && (

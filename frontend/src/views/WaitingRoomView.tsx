@@ -5,6 +5,7 @@ import { Reveal } from '../motion/Reveal';
 import { usePauseWhenHidden } from '../motion/usePauseWhenHidden';
 import { calm } from '../motion/springs';
 import { RollingNumber } from '../motion/RollingNumber';
+import { useScreenRegion } from '../keyboard/hooks';
 
 /**
  * Shown when someone is logged in but the site is at its concurrent-active-
@@ -22,6 +23,8 @@ export function WaitingRoomView() {
   const { queuePosition, refreshAdmission } = useAuth();
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const paperRef = useRef<HTMLDivElement>(null);
+  const regionRef = useRef<HTMLElement>(null);
+  useScreenRegion('waiting', regionRef);
   const canFloat = usePauseWhenHidden(paperRef);
   const reducedMotion = useReducedMotion();
 
@@ -48,6 +51,8 @@ export function WaitingRoomView() {
     >
       <Reveal className="w-full max-w-[860px]" y={22}>
         <section
+          ref={regionRef}
+          tabIndex={-1}
           aria-labelledby="waiting-title"
           className="grid w-full overflow-hidden rounded-[26px] border md:grid-cols-[1.1fr_0.9fr]"
           style={{

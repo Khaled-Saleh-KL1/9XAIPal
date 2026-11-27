@@ -4,6 +4,7 @@ import { getRawFileUrl } from '../api';
 import { IconBack } from '../components/Icons';
 import { UserMenuInline } from '../components/UserMenu';
 import { displayTitle } from '../lib/titles';
+import { useScreenRegion } from '../keyboard/hooks';
 import { readRawFrameAnchor, scrollRawFrameToAnchor } from '../lib/rawFrameSync';
 
 interface Props {
@@ -34,6 +35,7 @@ interface Props {
 export function RawArticleViewer({ paper, onBack, onReadStructured, anchors }: Props) {
   const rawUrl = getRawFileUrl(paper.id);
   const frameRef = useRef<HTMLIFrameElement>(null);
+  useScreenRegion('raw', frameRef);
 
   // On load rather than on mount: the document has to exist before there is
   // anything to scroll. Images inside it can still be loading, which moves
