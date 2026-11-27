@@ -3721,6 +3721,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
 .sticky.tone-green  { --tone: color-mix(in oklab, var(--ok), var(--bg) 66%); }
 .sticky.tone-pink   { --tone: color-mix(in oklab, oklch(0.80 0.13 350), var(--bg) 62%); }
 .sticky.tone-plain  { --tone: var(--bg-3); }
+.sticky.is-lifted { box-shadow: 0 14px 28px -10px rgba(0, 0, 0, 0.55); position: relative; z-index: 10; }
 .sticky.is-pinned { box-shadow: 0 4px 16px -8px rgba(0, 0, 0, 0.5); }
 .sticky.tone-orange { --tone: color-mix(in oklab, oklch(0.78 0.15 55), var(--bg) 60%); }
 
