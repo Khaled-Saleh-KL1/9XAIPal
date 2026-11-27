@@ -514,7 +514,7 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
             onClick={(e) => {
               // Keyboard activation (Enter/Space) only: a real pointer click is
               // handled in onIconPointerUp and must not toggle a second time.
-              if (e.detail === 0) {
+              if (e.detail === 0 && !pickup.active) {
                 setComposing(false);
                 setOpenId((cur) => (cur === icon.id ? null : icon.id));
               }

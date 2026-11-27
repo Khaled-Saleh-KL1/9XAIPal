@@ -182,6 +182,19 @@ describe('BookNotes keyboard', () => {
       await waitFor(() => expect(document.activeElement).toBe(stack));
     });
 
+    it('Space while picked up does not open the note box or cancel the pick-up', async () => {
+      const user = userEvent.setup();
+      renderNotes();
+      const icon = await screen.findByRole('button', { name: /Note: first note/ });
+      await waitFor(() => expect(icon.style.left).toBe('12px'));
+      icon.focus();
+      await user.keyboard('m{ArrowRight}');
+      await user.keyboard(' ');
+      expect(screen.queryByRole('dialog', { name: 'Note' })).toBeNull();
+      expect(icon.className).toContain('is-dragging');
+      expect(document.activeElement).toBe(icon);
+    });
+
     it('Escape leaves the icon where it was', async () => {
       const user = userEvent.setup();
       renderNotes();
