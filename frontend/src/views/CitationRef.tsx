@@ -3,6 +3,7 @@ import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import ReactMarkdown from 'react-markdown';
 import { MARKDOWN_REMARK, MARKDOWN_REHYPE } from '../lib/markdown';
 import { getChunk, type StudyCitation } from '../api';
+import { useLayer } from '../keyboard/hooks';
 import { Pressable, gentle, reducedMotionFade } from '../motion';
 
 /**
@@ -31,6 +32,7 @@ export function CitationRef({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const reducedMotion = useReducedMotion();
 
   useEffect(() => {
@@ -38,18 +40,13 @@ export function CitationRef({
     const onPointerDown = (event: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || document.querySelector('.lightbox-backdrop')) return;
-      event.stopPropagation();
-      setOpen(false);
-    };
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
+    return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [open]);
+  useLayer(open, () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  });
 
   const toggle = async () => {
     if (open) {
@@ -70,8 +67,15 @@ export function CitationRef({
   };
 
   return (
-    <span className="cite-wrap" ref={wrapRef}>
+    <span
+      className="cite-wrap"
+      ref={wrapRef}
+      onBlur={(e) => {
+        if (e.relatedTarget && !wrapRef.current?.contains(e.relatedTarget as Node)) setOpen(false);
+      }}
+    >
       <Pressable
+        ref={triggerRef}
         as="button"
         type="button"
         intensity="citation"
