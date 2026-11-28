@@ -630,6 +630,12 @@ class Settings(BaseSettings):
     # Per-client-IP request ceiling across all /api routes. Generous enough for
     # the UI's polling, low enough to blunt scripted abuse. 0 disables.
     rate_limit_per_minute: int = 300
+    # Fair sharing of the global LLM slots (app/api/deps.py::ask_slot). One
+    # user may have this many heavy LLM requests (ask, notes, study chat)
+    # running at once, and a request that cannot get a global slot within the
+    # timeout is answered "busy, try again" instead of waiting forever.
+    ask_max_inflight_per_user: int = 1
+    ask_acquire_timeout_s: float = 60.0
 
     @property
     def cors_origin_list(self) -> list[str]:

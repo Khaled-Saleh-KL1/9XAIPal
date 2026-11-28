@@ -236,6 +236,8 @@ in the entire existing library. The gate is measured token count.
 | `GUARDRAIL_SKIP_IN_PAPER` | `true` | Skip the topic guardrail while reading a paper: paper Q&A is in-scope by definition, so this removes a model call per question. |
 | `CHAT_NUM_PREDICT` | `0` | Cap on answer length. `0` = uncapped. |
 | `MAX_CONCURRENT_ASKS` | `3` | Concurrent `/ask` per uvicorn worker; protects Ollama from OOM. |
+| `ASK_MAX_INFLIGHT_PER_USER` | `1` | Heavy LLM requests (ask, notes, study chat) one user may run at once; the next gets 429. |
+| `ASK_ACQUIRE_TIMEOUT_S` | `60` | Seconds a request waits for a free LLM slot before answering 503 "busy, try again". |
 
 ## Web search
 

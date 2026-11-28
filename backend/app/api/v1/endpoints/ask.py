@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, get_ask_limiter, get_ask_semaphore, get_current_user
+from app.api.deps import get_db, get_ask_limiter, ask_slot, AskBusy, get_current_user
 from app.api.errors import DocumentNotFound, ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
 from app.chat.orchestrator import handle_ask, handle_ask_stream
@@ -192,53 +192,56 @@ async def ask_paper_stream(
         return _serialize_sse_event(event)
 
     async def event_stream():
-        async with get_ask_semaphore():
-            try:
-                final: dict | None = None
-                async for event in handle_ask_stream(
-                    user_id=user_id,
-                    prompt=payload.query,
-                    document_id=paper_id,
-                    current_chunk_id=current_chunk_id,
-                    conversation_id=payload.conversation_id,
-                    visible_sequence_orders=payload.visible_sequence_orders,
-                    max_sequence_id=payload.max_sequence_id,
-                    focused_element=payload.focused_element,
-                    user_images_b64=payload.images_b64,
-                    parent_turn_id=payload.parent_turn_id,
-                    thread_root_turn_id=payload.thread_root_turn_id,
-                    document=doc,
-                ):
-                    if event.get("type") == "done":
-                        final = event
-                    yield sse(event)
+        try:
+            async with ask_slot(user_id):
+                try:
+                    final: dict | None = None
+                    async for event in handle_ask_stream(
+                        user_id=user_id,
+                        prompt=payload.query,
+                        document_id=paper_id,
+                        current_chunk_id=current_chunk_id,
+                        conversation_id=payload.conversation_id,
+                        visible_sequence_orders=payload.visible_sequence_orders,
+                        max_sequence_id=payload.max_sequence_id,
+                        focused_element=payload.focused_element,
+                        user_images_b64=payload.images_b64,
+                        parent_turn_id=payload.parent_turn_id,
+                        thread_root_turn_id=payload.thread_root_turn_id,
+                        document=doc,
+                    ):
+                        if event.get("type") == "done":
+                            final = event
+                        yield sse(event)
 
-                # After `done`, same contract as the notes stream: the answer
-                # is already delivered and persisted; the verdicts follow in
-                # their own event, and the client reads until the stream
-                # closes. Own session — the request's was torn down before
-                # this body started (see handle_ask_stream's docstring).
-                if final and grounding.enabled() and final.get("answer"):
-                    try:
-                        async with async_session_factory() as gsession:
-                            report = await grounding.check_document_answer(
-                                gsession, document_id=paper_id, answer=final["answer"],
-                                agent_steps=final.get("agent_steps"), model=final.get("model") or None,
-                            )
-                            if final.get("turn_id"):
-                                await conv_repo.set_turn_grounding(gsession, UUID(final["turn_id"]), report)
-                                await gsession.commit()
-                        yield sse({"type": "grounding", "turn_id": final.get("turn_id"), "grounding": report})
-                    except Exception:
-                        logger.exception("grounding check failed for ask stream on %s", paper_id)
-            except NoLLMConfigured as e:
-                # The message already carries full instructions — no prefix.
-                yield sse({"type": "error", "detail": str(e.model)})
-            except ModelUnavailable as e:
-                yield sse({"type": "error", "detail": f"Model unavailable: {e.model}"})
-            except Exception:
-                logger.exception("ask_stream failed")
-                yield sse({"type": "error", "detail": "Answer generation failed. Check the server logs."})
+                    # After `done`, same contract as the notes stream: the answer
+                    # is already delivered and persisted; the verdicts follow in
+                    # their own event, and the client reads until the stream
+                    # closes. Own session — the request's was torn down before
+                    # this body started (see handle_ask_stream's docstring).
+                    if final and grounding.enabled() and final.get("answer"):
+                        try:
+                            async with async_session_factory() as gsession:
+                                report = await grounding.check_document_answer(
+                                    gsession, document_id=paper_id, answer=final["answer"],
+                                    agent_steps=final.get("agent_steps"), model=final.get("model") or None,
+                                )
+                                if final.get("turn_id"):
+                                    await conv_repo.set_turn_grounding(gsession, UUID(final["turn_id"]), report)
+                                    await gsession.commit()
+                            yield sse({"type": "grounding", "turn_id": final.get("turn_id"), "grounding": report})
+                        except Exception:
+                            logger.exception("grounding check failed for ask stream on %s", paper_id)
+                except NoLLMConfigured as e:
+                    # The message already carries full instructions — no prefix.
+                    yield sse({"type": "error", "detail": str(e.model)})
+                except ModelUnavailable as e:
+                    yield sse({"type": "error", "detail": f"Model unavailable: {e.model}"})
+                except Exception:
+                    logger.exception("ask_stream failed")
+                    yield sse({"type": "error", "detail": "Answer generation failed. Check the server logs."})
+        except AskBusy as e:
+            yield sse({"type": "error", "detail": e.detail})
 
     return StreamingResponse(
         event_stream(),
