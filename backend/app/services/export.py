@@ -318,6 +318,19 @@ def to_anki_tsv(notes: list[dict]) -> str:
 
 # ── Library CSV ───────────────────────────────────────────────────────────
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def _csv_safe(value):
+    """OWASP CSV-injection guard: a text cell that starts with a formula
+    trigger gets a leading single quote, so Excel/Sheets show it as text
+    instead of running it. Titles and authors come from uploaded PDFs and
+    imported references, so they are untrusted. Numbers pass through."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def to_library_csv(papers: list[dict]) -> str:
     """One row per paper. The `csv` module, never hand-joined strings — a
     title or filename with a comma or a quote in it is common enough (an
@@ -329,7 +342,7 @@ def to_library_csv(papers: list[dict]) -> str:
     for p in papers:
         title = _display_title(p)
         added = p.get("created_at")
-        writer.writerow([
+        writer.writerow(_csv_safe(c) for c in [
             title,
             p.get("resolved_authors") or "",
             p.get("resolved_year") or "",

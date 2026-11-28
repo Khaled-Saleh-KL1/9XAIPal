@@ -161,3 +161,24 @@ def test_csv_quotes_a_comma_title_and_labels_the_date_honestly():
     out = to_library_csv([_doc(title="The Culture Map - Decoding How People Think, Lead")])
     assert '"The Culture Map - Decoding How People Think, Lead"' in out
     assert "date_added" in out.splitlines()[0] and "2026-08-26" in out
+
+
+def test_csv_neutralises_formula_cells():
+    # OWASP CSV injection: a title or author starting with = + - @ tab or CR
+    # runs as a formula when the export is opened in Excel or Sheets.
+    import csv
+
+    payloads = ['=HYPERLINK("http://x","y")', "+cmd|' /C calc'!A0", "-2+3", "@SUM(A1)", "\t=1+1", "\r=1+1"]
+    for payload in payloads:
+        out = to_library_csv([_doc(title=payload, resolved_authors=payload)])
+        row = list(csv.reader(io.StringIO(out.lstrip("﻿"))))[1]
+        assert row[0] == "'" + payload.strip()  # the title is stripped before export
+        assert row[1] == "'" + payload
+
+
+def test_csv_leaves_ordinary_text_and_numbers_alone():
+    import csv
+
+    out = to_library_csv([_doc(title="Attention: a study", resolved_authors="A. B", resolved_year=2017)])
+    row = list(csv.reader(io.StringIO(out.lstrip("﻿"))))[1]
+    assert row[0] == "Attention: a study" and row[1] == "A. B" and row[2] == "2017" and row[6] == "15"
