@@ -285,7 +285,9 @@ async def test_reservation_disk_budget_stays_within_existing_percent(client, mon
     from collections import namedtuple
     from app.services.upload_admission import reserve_upload, release_upload
     from app.api.errors import InsufficientStorage
-    usage = namedtuple('usage', 'total used free')(100*1024**3, 88*1024**3, 12*1024**3)
+    # One reservation is 3 x max_upload_size_mb (0.9 GB at 300): 89% + 0.9% fits under 90%, a second does not.
+    usage = namedtuple('usage', 'total used free')(100*1024**3, 89*1024**3, 11*1024**3)
+    monkeypatch.setattr(settings, 'max_upload_size_mb', 300)
     monkeypatch.setattr('app.services.ingestion.shutil.disk_usage', lambda _:usage)
     monkeypatch.setattr(settings, 'ingestion_disk_refuse_percent', 90)
     first = await reserve_upload(db_session, client.user)
