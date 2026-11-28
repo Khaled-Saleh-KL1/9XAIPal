@@ -91,6 +91,27 @@ describe('StickyNote keyboard', () => {
     expect(document.activeElement).toBe(bodies()[0]);
   });
 
+  it('Space while the note is lifted does not open the editor', () => {
+    render(<Wall />);
+    const body = bodies()[0];
+    body.focus();
+    fireEvent.keyDown(body, { key: 'm' });
+    fireEvent.keyDown(body, { key: ' ' });
+    expect(document.querySelector('textarea')).toBeNull();
+    expect(body.closest('.sticky')!.classList.contains('is-lifted')).toBe(true);
+  });
+
+  it('M on a focused link inside the note body does not lift the note', () => {
+    render(<Wall />);
+    const body = bodies()[0];
+    const link = document.createElement('a');
+    link.href = '#x';
+    link.textContent = 'link';
+    body.appendChild(link);
+    fireEvent.keyDown(link, { key: 'm' });
+    expect(body.closest('.sticky')!.classList.contains('is-lifted')).toBe(false);
+  });
+
   it('M lifts the note, arrows move it, Enter puts it back; onSave not called', async () => {
     const onSave = vi.fn();
     render(<Wall onSave={onSave} />);

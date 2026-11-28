@@ -188,10 +188,11 @@ export function StickyNote({
   };
 
   const onBodyKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (liftEnabled) {
+    if (liftEnabled && e.target === e.currentTarget) {
       pickup.onKeyDown(e);
       if (e.defaultPrevented) return;
     }
+    if (pickup.active) return;
     if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
       openEditor();

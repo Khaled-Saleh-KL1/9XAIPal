@@ -3788,6 +3788,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
 .sticky-swatch.tone-pink   { --tone: oklch(0.80 0.13 350); }
 .sticky-swatch.tone-plain  { --tone: var(--bg-3); }
 .sticky-swatch.is-on { outline: 1.5px solid var(--fg); outline-offset: 1px; }
+.sticky-swatch.is-on:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .sticky-drop { font-size: 14px; line-height: 1; color: var(--faint); opacity: 0; transition: opacity 140ms ease; }
 .sticky:hover .sticky-drop,
 .sticky:focus-within .sticky-drop { opacity: 1; }

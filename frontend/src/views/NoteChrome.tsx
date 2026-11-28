@@ -199,8 +199,10 @@ export function useCardDrag(drag: CardDrag | null) {
     if (!drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
+    // A second pointer while a drag is live would orphan its window listeners and layer.
+    if (gesture.current?.active) { disarm(); releaseRef.current(false); }
     gesture.current = { x: e.clientX, y: e.clientY, active: false, target: null, el: rootRef.current };
-  }, [drag]);
+  }, [drag, disarm]);
 
   const onPointerMove = useCallback(
     (e: PointerEvent<HTMLElement>) => {

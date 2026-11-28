@@ -58,6 +58,25 @@ describe('BookNotes keyboard', () => {
     expect(document.activeElement).toBe(icon);
   });
 
+  it('Escape in a text field outside the open box closes the box without taking focus from the field', async () => {
+    const user = userEvent.setup();
+    render(
+      <ConfirmProvider>
+        <input aria-label="outside" />
+        <BookNotes paperId="p1" currentSeq={1} currentQuote={null} onJump={() => {}} />
+      </ConfirmProvider>,
+    );
+    const icon = await screen.findByRole('button', { name: /Note: first note/ });
+    icon.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog', { name: 'Note' });
+    const outside = screen.getByLabelText('outside');
+    outside.focus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Note' })).toBeNull();
+    expect(outside).toHaveFocus();
+  });
+
   it('Tab stays inside an open note box', async () => {
     const user = userEvent.setup();
     renderNotes();

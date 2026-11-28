@@ -39,6 +39,10 @@ describe('global focus ring', () => {
     expect(css.match(/outline:\s*(none|0)\b/g)?.length).toBe(2);
   });
 
+  it('the selected sticky swatch still shows the focus ring (its is-on outline outranks the global rule)', () => {
+    expect(css).toMatch(/\.sticky-swatch\.is-on:focus-visible\s*\{\s*outline:\s*2px solid var\(--focus-ring\);\s*outline-offset:\s*2px;/);
+  });
+
   it('no component sets inline outline none or the outline-none class', () => {
     expect(Object.keys(tsx).length).toBeGreaterThan(10);
     for (const [path, src] of Object.entries(tsx)) {

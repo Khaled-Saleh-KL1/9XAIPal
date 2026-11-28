@@ -33,10 +33,10 @@ export const CATALOG = [
   { id: 'book.threadUp', scope: 'book', kind: 'shortcut', key: 'Escape', keys: 'Esc', description: 'Go up one sub-thread level' },
   { id: 'book.resize', scope: 'book', kind: 'howto', keys: '← → (Shift = bigger), Home / End', description: 'Resize the chat panel from the divider' },
   { id: 'book.notes', scope: 'book', kind: 'howto', keys: 'M, arrows, Enter', description: 'Move a margin note: focus its icon, press M, move with the arrows (Shift = bigger steps), Enter to drop (drop on another note to stack), Esc to cancel' },
-  { id: 'raw.pages', scope: 'raw', kind: 'howto', keys: 'PgUp / PgDn', description: 'Previous / next PDF page' },
-  { id: 'raw.frame', scope: 'raw', kind: 'howto', keys: 'Shift+Tab', description: 'Leave the page area (? and Esc also work inside it)' },
-  { id: 'desk.edit', scope: 'desk', kind: 'howto', keys: 'Enter', description: 'Edit the focused sticky note (Esc stops editing, Ctrl+Enter saves)' },
-  { id: 'desk.move', scope: 'desk', kind: 'howto', keys: 'M, arrows, Enter', description: 'Move a sticky note: select it, press M, use arrows, Enter to drop' },
+  { id: 'raw.pages', scope: 'raw', kind: 'howto', keys: 'PgUp / PgDn', description: 'Previous / next page (PDF files)' },
+  { id: 'raw.frame', scope: 'raw', kind: 'howto', keys: 'Shift+Tab', description: 'Leave the page area of a web page (? and Esc also work inside it)' },
+  { id: 'desk.edit', scope: 'desk', kind: 'howto', keys: 'Enter', description: 'Edit the focused sticky note (Esc cancels the changes, Ctrl+Enter saves)' },
+  { id: 'desk.move', scope: 'desk', kind: 'howto', keys: 'M, arrows, Enter', description: 'Move a sticky note: select it, press M, use arrows, Enter to drop (it springs back, like dragging)' },
 ] as const satisfies readonly CatalogEntry[];
 
 export type ShortcutId = Extract<(typeof CATALOG)[number], { kind: 'shortcut' }>['id'];

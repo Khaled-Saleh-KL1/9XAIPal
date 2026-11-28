@@ -30,4 +30,11 @@ describe('catalog', () => {
     for (const s of scopes) expect(SCOPE_LABELS[s], s).toBeTruthy();
     expect(Object.keys(SCOPE_LABELS)).toHaveLength(9);
   });
+
+  it('guide copy matches what the app does', () => {
+    expect(catalogEntry('raw.pages')?.description).toBe('Previous / next page (PDF files)');
+    expect(catalogEntry('raw.frame')?.description).toBe('Leave the page area of a web page (? and Esc also work inside it)');
+    expect(catalogEntry('desk.edit')?.description).toBe('Edit the focused sticky note (Esc cancels the changes, Ctrl+Enter saves)');
+    expect(catalogEntry('desk.move')?.description).toBe('Move a sticky note: select it, press M, use arrows, Enter to drop (it springs back, like dragging)');
+  });
 });

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CardGrip, useCardDrag, type CardDrag } from './NoteChrome';
-import { __resetRegistry, handleKeydown, pushLayer } from '../keyboard/registry';
+import { __resetRegistry, handleKeydown, layerDepth, pushLayer } from '../keyboard/registry';
 
 function Zone({ drag }: { drag: CardDrag }) {
   const { zoneProps, gripProps, isDropTarget } = useCardDrag(drag);
@@ -77,5 +77,19 @@ describe('keyboard card stacking', () => {
     expect(spies.onEnd).toHaveBeenCalledTimes(1);
     expect(spies.onDrop).not.toHaveBeenCalled();
     expect(other).not.toHaveBeenCalled();
+  });
+
+  it('a second pointer-down during a drag (multi-touch) does not leak the pushed layer', () => {
+    const { spies, grips } = setup();
+    const g = grips[0];
+    g.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(g, { clientX: 0, clientY: 0, pointerId: 1, pointerType: 'touch' });
+    fireEvent.pointerMove(g, { clientX: 40, clientY: 0, pointerId: 1, pointerType: 'touch' });
+    expect(layerDepth()).toBe(1);
+    fireEvent.pointerDown(g, { clientX: 5, clientY: 5, pointerId: 2, pointerType: 'touch' });
+    expect(layerDepth()).toBe(0);
+    expect(spies.onEnd).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(g, { pointerId: 2, pointerType: 'touch' });
+    expect(layerDepth()).toBe(0);
   });
 });
