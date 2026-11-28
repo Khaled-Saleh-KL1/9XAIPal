@@ -1,8 +1,8 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../AppProviders';
-import { __resetFocus, focusMain, neighbourFor, registerMainRegion, requestRouteFocus } from './focus';
+import { __resetFocus, focusAfterRemoval, focusMain, neighbourFor, registerMainRegion, requestRouteFocus } from './focus';
 import { __resetRegistry } from './registry';
 import { useScreenRegion } from './hooks';
 import { useRef, useState } from 'react';
@@ -153,5 +153,33 @@ describe('focus regions', () => {
     screen.getByTestId('outgoing').focus();
     act(() => swap());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('incoming')));
+  });
+});
+
+describe('focusAfterRemoval scrolling', () => {
+  async function removeFirst(modality?: string) {
+    if (modality) document.documentElement.dataset.modality = modality;
+    else delete document.documentElement.dataset.modality;
+    document.body.innerHTML = '<div class="it"><button id="a">a</button></div><div class="it"><button id="b">b</button></div>';
+    const a = document.getElementById('a')!;
+    const b = document.getElementById('b')!;
+    const spy = vi.spyOn(b, 'focus');
+    const restore = focusAfterRemoval(a, '.it');
+    a.closest('.it')!.remove();
+    restore();
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    expect(spy).toHaveBeenCalledTimes(1);
+    return spy.mock.calls[0][0];
+  }
+  afterEach(() => { delete document.documentElement.dataset.modality; document.body.innerHTML = ''; });
+
+  it('does not scroll when the user is on mouse or touch', async () => {
+    expect(await removeFirst('pointer')).toEqual({ preventScroll: true });
+  });
+  it('does not scroll when modality is unknown', async () => {
+    expect(await removeFirst()).toEqual({ preventScroll: true });
+  });
+  it('scrolls the next item into view for keyboard users', async () => {
+    expect(await removeFirst('keyboard')).toBeUndefined();
   });
 });

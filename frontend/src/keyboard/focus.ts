@@ -75,7 +75,9 @@ export function focusAfterRemoval(
   return () => {
     requestAnimationFrame(() => {
       const target = next?.isConnected ? (next.matches(FOCUSABLE) ? next : next.querySelector<HTMLElement>(FOCUSABLE)) : null;
-      if (target) target.focus();
+      // Only keyboard users should have the page follow focus; for mouse/touch the neighbour
+      // can be far off-screen and focusing it would scroll the reader away.
+      if (target) target.focus(document.documentElement.dataset.modality === 'keyboard' ? undefined : { preventScroll: true });
       else fallback();
     });
   };
