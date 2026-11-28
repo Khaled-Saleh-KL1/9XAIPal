@@ -200,3 +200,41 @@ async def test_async_safe_redirect_chain_succeeds():
         assert resp.content == b"final content"
     finally:
         await client.aclose()
+
+
+# ── Non-global address space the original blocklist missed ──────────────────
+
+import ipaddress as _ipaddress
+
+
+@pytest.mark.parametrize(
+    "addr",
+    [
+        "100.64.0.1",        # carrier-grade NAT (100.64.0.0/10)
+        "100.127.255.254",
+        "198.18.0.1",        # benchmarking (198.18.0.0/15)
+        "198.19.255.255",
+        "0.0.0.0",
+        "0.1.2.3",           # 0.0.0.0/8
+        "192.0.0.5",         # IETF protocol assignments (192.0.0.0/24)
+        "240.0.0.1",         # reserved (240.0.0.0/4)
+        "255.255.255.255",
+        "::ffff:127.0.0.1",  # IPv4-mapped loopback
+        "::ffff:10.0.0.1",
+        "::ffff:100.64.0.1",
+        "fc00::1",           # unique local (fc00::/7)
+        "fd12:3456::1",
+        "fe80::1",           # link-local
+        "::",
+        "::1",
+        "64:ff9b::7f00:1",   # NAT64 of 127.0.0.1
+        "2002:7f00:1::1",    # 6to4 of 127.0.0.1
+    ],
+)
+def test_non_global_addresses_are_unsafe(addr):
+    assert net_safety._is_unsafe_ip(_ipaddress.ip_address(addr)) is True
+
+
+@pytest.mark.parametrize("addr", ["8.8.8.8", "1.1.1.1", "93.184.216.34", "2606:4700:4700::1111"])
+def test_public_addresses_stay_safe(addr):
+    assert net_safety._is_unsafe_ip(_ipaddress.ip_address(addr)) is False
