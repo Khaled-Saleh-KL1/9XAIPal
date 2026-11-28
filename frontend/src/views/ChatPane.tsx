@@ -109,6 +109,8 @@ function previewLabel(c: ConversationSummary): string {
 }
 
 const MAX_TEXTAREA_HEIGHT = 120;
+// Must match MAX_ASK_IMAGES in backend/app/api/v1/endpoints/ask.py.
+const MAX_CHAT_IMAGES = 4;
 
 interface DisplayMessage {
   id: string;
@@ -197,7 +199,13 @@ export function ChatPane({ paperId, currentSequenceOrder, revealedCount, maxSequ
       reader.onerror = () => reject(reader.error);
       reader.readAsDataURL(file);
     });
-    setAttachments((prev) => [...prev, { dataUrl, name: file.name }]);
+    setAttachments((prev) => {
+      if (prev.length >= MAX_CHAT_IMAGES) {
+        alert(`At most ${MAX_CHAT_IMAGES} images per question.`);
+        return prev;
+      }
+      return [...prev, { dataUrl, name: file.name }];
+    });
   }, []);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);

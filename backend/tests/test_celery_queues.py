@@ -135,17 +135,23 @@ def test_workers_consume_separate_queues(compose_file, heavy_memory, heavy_concu
         assert "--concurrency" not in heavy["command"]
     assert heavy["deploy"]["resources"]["limits"]["memory"] == heavy_memory
     assert light["deploy"]["resources"]["limits"]["memory"] == "${LIGHT_WORKER_MEM_LIMIT:-2G}"
-    for key in ("build", "volumes", "depends_on", "extra_hosts", "networks"):
+    for key in ("volumes", "depends_on", "extra_hosts", "networks"):
         assert light.get(key) == heavy.get(key)
+    if compose_file == "docker-compose.prod.yml":
+        # One build, shared: only the heavy worker builds the image.
+        assert "build" not in light and light["image"] == heavy["image"]
+    else:
+        assert light.get("build") == heavy.get("build")
 
 
-def test_backend_and_both_deploy_build_api_and_both_workers():
+def test_backend_and_both_deploy_build_api_and_restart_both_workers():
     script = (BACKEND_ROOT.parent / "scripts/deploy-once.sh").read_text()
     block = re.search(r"^  both\|backend\)\n(.*?)^    ;;", script, re.M | re.S)
     assert block is not None
-    command = re.search(r"docker compose[^\n]*up -d --build ([^)\n]+)", block.group(1))
-    assert command is not None
-    assert command.group(1).split() == ["api", "celery_worker", "celery_worker_light"]
+    assert "compose up -d --build api\n" in block.group(1)
+    assert "ensure_worker_image" in block.group(1) and "restart_workers" in block.group(1)
+    helper = re.search(r"^restart_workers\(\) \{\n(.*?)^\}", script, re.M | re.S).group(1)
+    assert "up -d --no-build --force-recreate celery_worker celery_worker_light" in helper
 
 
 def test_queues_have_distinct_broker_routing_keys():

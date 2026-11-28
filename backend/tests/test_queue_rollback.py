@@ -22,7 +22,8 @@ def test_workflow_migrates_before_restoring_old_tree():
     assert rollback.index('bash "$DEPLOY_DIR/scripts/rollback-celery-queues.sh"') < rollback.index("rsync -a --delete")
     assert rollback.index("rsync -a --delete") < rollback.index("DEPLOY_SCOPE=full")
     script = (ROOT / "scripts/deploy-once.sh").read_text()
-    assert "up -d --build --remove-orphans)" in script
+    assert "compose up -d --build --remove-orphans api" in script
+    assert "compose up -d --no-build --remove-orphans\n" in script
 
 
 def test_shell_queue_move_preserves_order_payloads_and_reserved_messages(tmp_path):

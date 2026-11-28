@@ -33,14 +33,55 @@ import httpx
 IPAddress = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
 
 
+# Ranges Python's own flags have missed on some versions (the stdlib tables
+# changed between 3.11 and 3.12), listed explicitly so the answer does not
+# depend on the interpreter: shared/CGNAT, "this network", IETF protocol
+# assignments, benchmarking, reserved/broadcast, unique-local, link-local.
+_EXTRA_BLOCKED = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "0.0.0.0/8",
+        "100.64.0.0/10",
+        "192.0.0.0/24",
+        "198.18.0.0/15",
+        "240.0.0.0/4",
+        "fc00::/7",
+        "fe80::/10",
+        "::/128",
+    )
+)
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _embedded_ipv4(ip: IPAddress):
+    """The IPv4 address hidden inside an IPv6 one (mapped, NAT64, 6to4,
+    Teredo server), or None. Those forms reach the IPv4 host they wrap."""
+    if ip.version != 6:
+        return None
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip.teredo is not None:
+        return ip.teredo[0]
+    return None
+
+
 def _is_unsafe_ip(ip: IPAddress) -> bool:
+    inner = _embedded_ipv4(ip)
+    if inner is not None and _is_unsafe_ip(inner):
+        return True
     return (
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_reserved
         or ip.is_multicast
         or ip.is_unspecified
+        or any(ip in net for net in _EXTRA_BLOCKED if net.version == ip.version)
     )
 
 

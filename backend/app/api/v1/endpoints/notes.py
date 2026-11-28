@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, get_ask_semaphore, get_current_user
+from app.api.deps import get_db, ask_slot, AskBusy, get_current_user
 from app.api.errors import DocumentNotFound, ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
 from app.chat.agent_tools import wants_outside_context
@@ -351,109 +351,119 @@ async def create_note_stream(
 
     async def event_stream():
         yield sse({"type": "created", "note_id": str(note_id)})
-        async with get_ask_semaphore():
-            answer = ""
-            model = ""
-            retrieval_mode = None
-            cited: list[int] = []
-            steps: list[dict] = []
+        try:
+            async with ask_slot(current_user["id"]):
+                answer = ""
+                model = ""
+                retrieval_mode = None
+                cited: list[int] = []
+                steps: list[dict] = []
+                try:
+                    async with async_session_factory() as session:
+                        async for event in answer_paper_question(
+                            session,
+                            document_id=paper_id,
+                            user_id=current_user["id"],
+                            question=payload.question,
+                            anchor={
+                                "kind": anchor.kind,
+                                "sequence_id": anchor.sequence_id,
+                                "quote": anchor.quote,
+                            },
+                            doc_kind=doc.get("doc_kind") or "paper",
+                            thread=thread,
+                            image_paths=[image_path] if image_path else None,
+                            model=requested_model,
+                            # A holistic question has no anchor doing half the
+                            # retrieval, so it gets a bigger round budget.
+                            max_steps=(
+                                settings.paper_agent_holistic_max_steps
+                                if scope == "document"
+                                else None
+                            ),
+                            # ⚠ Decided here, not left to the model's own
+                            # restraint (see _allow_web_for_note). A follow-up is
+                            # gated on ITS OWN question, not the thread's earlier
+                            # one — an explicit ask two turns ago does not quietly
+                            # keep the tool unlocked for a follow-up that never
+                            # asked for it itself.
+                            allow_web=_allow_web_for_note(doc, payload.question),
+                            # Clamps everything the agent can reach — the CONTENTS
+                            # index, SECTION, READ, SEARCH and the anchor window —
+                            # and appends READING_COMPANION_INSTRUCTIONS so the
+                            # answer neither reads ahead nor apologises for the
+                            # material it was not given.
+                            max_sequence_id=payload.max_sequence_id,
+                        ):
+                            if event["type"] == "done":
+                                answer = event.get("answer") or ""
+                                model = event.get("model") or ""
+                                retrieval_mode = event.get("retrieval_mode")
+                                cited = event.get("cited") or []
+                                steps = event.get("steps") or []
+                            else:
+                                yield sse(event)
+
+                        await note_repo.finalize_note(
+                            session,
+                            note_id,
+                            answer=answer,
+                            model=model,
+                            retrieval_mode=retrieval_mode,
+                            cited_sequence_ids=cited,
+                            agent_steps=steps,
+                        )
+                        await session.commit()
+
+                    yield sse({
+                        "type": "done",
+                        "note_id": str(note_id),
+                        "answer": answer,
+                        "model": model,
+                        "retrieval_mode": retrieval_mode,
+                        "cited_sequence_ids": cited,
+                        "agent_steps": steps,
+                    })
+
+                    # The evidence check runs AFTER `done` on purpose: the answer
+                    # is already streamed, saved, and readable; the verdicts fill
+                    # in a few seconds later. The client reads until the stream
+                    # closes, not until `done`, so this trailing event is
+                    # received. Its own failures are already contained inside
+                    # check_document_answer (status "unavailable") — this
+                    # try/except is only so a bug here can never surface as a
+                    # note-generation error after the note was, in fact, made.
+                    if grounding.enabled() and answer:
+                        try:
+                            async with async_session_factory() as gsession:
+                                report = await grounding.check_document_answer(
+                                    gsession, document_id=paper_id, answer=answer,
+                                    agent_steps=steps, model=model or None,
+                                )
+                                await note_repo.set_grounding(gsession, note_id, report)
+                                await gsession.commit()
+                            yield sse({"type": "grounding", "note_id": str(note_id), "grounding": report})
+                        except Exception:
+                            logger.exception("grounding check failed for note %s", note_id)
+                except NoLLMConfigured as e:
+                    yield sse({"type": "error", "detail": str(e.model)})
+                except ModelUnavailable as e:
+                    yield sse({"type": "error", "detail": f"Model unavailable: {e.model}"})
+                except Exception:
+                    logger.exception("note generation failed for %s", note_id)
+                    yield sse({
+                        "type": "error",
+                        "detail": "Could not generate this note. Check the server logs.",
+                    })
+        except AskBusy as e:
+            # Refused before any work: drop the empty note stored above.
             try:
                 async with async_session_factory() as session:
-                    async for event in answer_paper_question(
-                        session,
-                        document_id=paper_id,
-                        user_id=current_user["id"],
-                        question=payload.question,
-                        anchor={
-                            "kind": anchor.kind,
-                            "sequence_id": anchor.sequence_id,
-                            "quote": anchor.quote,
-                        },
-                        doc_kind=doc.get("doc_kind") or "paper",
-                        thread=thread,
-                        image_paths=[image_path] if image_path else None,
-                        model=requested_model,
-                        # A holistic question has no anchor doing half the
-                        # retrieval, so it gets a bigger round budget.
-                        max_steps=(
-                            settings.paper_agent_holistic_max_steps
-                            if scope == "document"
-                            else None
-                        ),
-                        # ⚠ Decided here, not left to the model's own
-                        # restraint (see _allow_web_for_note). A follow-up is
-                        # gated on ITS OWN question, not the thread's earlier
-                        # one — an explicit ask two turns ago does not quietly
-                        # keep the tool unlocked for a follow-up that never
-                        # asked for it itself.
-                        allow_web=_allow_web_for_note(doc, payload.question),
-                        # Clamps everything the agent can reach — the CONTENTS
-                        # index, SECTION, READ, SEARCH and the anchor window —
-                        # and appends READING_COMPANION_INSTRUCTIONS so the
-                        # answer neither reads ahead nor apologises for the
-                        # material it was not given.
-                        max_sequence_id=payload.max_sequence_id,
-                    ):
-                        if event["type"] == "done":
-                            answer = event.get("answer") or ""
-                            model = event.get("model") or ""
-                            retrieval_mode = event.get("retrieval_mode")
-                            cited = event.get("cited") or []
-                            steps = event.get("steps") or []
-                        else:
-                            yield sse(event)
-
-                    await note_repo.finalize_note(
-                        session,
-                        note_id,
-                        answer=answer,
-                        model=model,
-                        retrieval_mode=retrieval_mode,
-                        cited_sequence_ids=cited,
-                        agent_steps=steps,
-                    )
+                    await note_repo.delete_note(session, note_id)
                     await session.commit()
-
-                yield sse({
-                    "type": "done",
-                    "note_id": str(note_id),
-                    "answer": answer,
-                    "model": model,
-                    "retrieval_mode": retrieval_mode,
-                    "cited_sequence_ids": cited,
-                    "agent_steps": steps,
-                })
-
-                # The evidence check runs AFTER `done` on purpose: the answer
-                # is already streamed, saved, and readable; the verdicts fill
-                # in a few seconds later. The client reads until the stream
-                # closes, not until `done`, so this trailing event is
-                # received. Its own failures are already contained inside
-                # check_document_answer (status "unavailable") — this
-                # try/except is only so a bug here can never surface as a
-                # note-generation error after the note was, in fact, made.
-                if grounding.enabled() and answer:
-                    try:
-                        async with async_session_factory() as gsession:
-                            report = await grounding.check_document_answer(
-                                gsession, document_id=paper_id, answer=answer,
-                                agent_steps=steps, model=model or None,
-                            )
-                            await note_repo.set_grounding(gsession, note_id, report)
-                            await gsession.commit()
-                        yield sse({"type": "grounding", "note_id": str(note_id), "grounding": report})
-                    except Exception:
-                        logger.exception("grounding check failed for note %s", note_id)
-            except NoLLMConfigured as e:
-                yield sse({"type": "error", "detail": str(e.model)})
-            except ModelUnavailable as e:
-                yield sse({"type": "error", "detail": f"Model unavailable: {e.model}"})
             except Exception:
-                logger.exception("note generation failed for %s", note_id)
-                yield sse({
-                    "type": "error",
-                    "detail": "Could not generate this note. Check the server logs.",
-                })
+                logger.exception("could not remove the note of a refused request")
+            yield sse({"type": "error", "detail": e.detail})
 
     return StreamingResponse(
         event_stream(),

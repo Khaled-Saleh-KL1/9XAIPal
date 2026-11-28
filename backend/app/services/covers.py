@@ -17,6 +17,7 @@ source PDF — so there is no invalidation problem to solve here. Deleting the
 paper deletes the cover with it.
 """
 
+import time
 from pathlib import Path
 from typing import Optional
 from uuid import UUID
@@ -34,9 +35,25 @@ _WIDTH_PX = 480
 # stores that at roughly 6x the size for no visible gain at thumbnail scale.
 _QUALITY = 78
 
+# Pixel budget for one rendered cover (~8 megapixels, ~24 MB as RGB). The width
+# rule above alone lets a crafted PDF (a 1 pt wide, 100 000 pt tall page) ask
+# for a bitmap of hundreds of millions of pixels, and that allocation happens
+# in the API process.
+_MAX_PIXELS = 8_000_000
+
+# A failed render is not retried for this long, then it gets another chance
+# (a transient failure must not mean "no cover" for good).
+_FAILURE_RETRY_S = 24 * 3600
+
 
 def cover_path(document_id: UUID | str) -> Path:
     return covers_dir() / f"{document_id}.jpg"
+
+
+def _failed_marker(document_id: UUID | str) -> Path:
+    """Empty file saying "rendering this one failed", so a request for the
+    same cover does not retry (and re-allocate) on every page view."""
+    return covers_dir() / f"{document_id}.failed"
 
 
 def _source_pdf(document_id: UUID | str, filename: Optional[str]) -> Optional[Path]:
@@ -68,6 +85,16 @@ def render_cover(document_id: UUID | str, filename: Optional[str]) -> Optional[P
     if out.exists() and out.stat().st_size > 0:
         return out
 
+    marker = _failed_marker(document_id)
+    try:
+        age = time.time() - marker.stat().st_mtime
+    except FileNotFoundError:
+        age = None
+    if age is not None:
+        if age < _FAILURE_RETRY_S:
+            return None
+        marker.unlink(missing_ok=True)  # old failure: try once more
+
     src = _source_pdf(document_id, filename)
     if not src:
         return None
@@ -85,21 +112,32 @@ def render_cover(document_id: UUID | str, filename: Optional[str]) -> Optional[P
             # Derive the zoom from the page's own width so a US Letter page and
             # an A4 one come back the same number of pixels wide, instead of the
             # grid holding covers of two different sizes.
-            zoom = _WIDTH_PX / max(1.0, page.rect.width)
+            width, height = max(1.0, page.rect.width), max(1.0, page.rect.height)
+            zoom = _WIDTH_PX / width
+            # Clamp BEFORE rendering: a page this tall at 480 px wide is far
+            # over budget, so shrink it (the cover just ends up narrower).
+            if width * height * zoom * zoom > _MAX_PIXELS:
+                zoom = (_MAX_PIXELS / (width * height)) ** 0.5
             pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
             out.parent.mkdir(parents=True, exist_ok=True)
             pix.save(str(out), jpg_quality=_QUALITY)
         return out if out.exists() else None
     except Exception:
         logger.exception("cover render failed for %s", document_id)
+        try:
+            _failed_marker(document_id).parent.mkdir(parents=True, exist_ok=True)
+            _failed_marker(document_id).touch()
+        except OSError:
+            pass
         return None
 
 
 def delete_cover(document_id: UUID | str) -> None:
     """Best-effort removal, called when the document is deleted."""
-    try:
-        cover_path(document_id).unlink()
-    except FileNotFoundError:
-        pass
-    except OSError as e:
-        logger.warning("could not remove cover for %s: %s", document_id, e)
+    for path in (cover_path(document_id), _failed_marker(document_id)):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.warning("could not remove cover for %s: %s", document_id, e)

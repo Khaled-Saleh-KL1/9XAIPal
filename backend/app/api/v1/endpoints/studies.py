@@ -27,7 +27,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, get_ask_semaphore, get_current_user
+from app.api.deps import get_db, ask_slot, AskBusy, get_current_user
 from app.api.errors import ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
 from app.chat.study_agent import answer_study_question
@@ -408,76 +408,87 @@ async def chat_stream(
 
     async def event_stream():
         yield sse({"type": "created", "turn_id": str(user_turn["id"]), "conversation_id": str(conversation_id)})
-        async with get_ask_semaphore():
-            answer, model, cited, steps = "", "", [], []
+        try:
+            async with ask_slot(user_id):
+                answer, model, cited, steps = "", "", [], []
+                try:
+                    async with async_session_factory() as session:
+                        async for event in answer_study_question(
+                            session,
+                            user_id=user_id,
+                            papers=papers,
+                            question=payload.question,
+                            history=history,
+                            model=requested_model,
+                            study_id=sid,
+                            chat_notes=chat_notes,
+                            universal_notes=universal_notes,
+                        ):
+                            if event["type"] == "done":
+                                answer = event.get("answer") or ""
+                                model = event.get("model") or ""
+                                cited = event.get("cited") or []
+                                steps = event.get("steps") or []
+                            else:
+                                yield sse(event)
+
+                        turn = await study_repo.add_turn(
+                            session,
+                            user_id=user_id,
+                            study_id=sid,
+                            conversation_id=conversation_id,
+                            role="assistant",
+                            content=answer,
+                            model=model,
+                            citations=cited,
+                            agent_steps=steps,
+                        )
+                        await session.commit()
+
+                    yield sse({
+                        "type": "done",
+                        "turn_id": str(turn["id"]),
+                        "answer": answer,
+                        "model": model,
+                        "cited": cited,
+                        "agent_steps": steps,
+                    })
+
+                    # After `done`, same contract as the note and book-chat
+                    # streams. `papers` is this study's list in P-number order —
+                    # the same mapping the answer's [[P2:41]] markers use.
+                    if grounding.enabled() and answer:
+                        try:
+                            async with async_session_factory() as gsession:
+                                report = await grounding.check_desk_answer(
+                                    gsession, papers=papers, answer=answer,
+                                    agent_steps=steps, model=model or None,
+                                )
+                                await conv_repo.set_turn_grounding(gsession, turn["id"], report)
+                                await gsession.commit()
+                            yield sse({"type": "grounding", "turn_id": str(turn["id"]), "grounding": report})
+                        except Exception:
+                            logger.exception("grounding check failed for study chat %s", sid)
+                except NoLLMConfigured as e:
+                    yield sse({"type": "error", "detail": str(e.model)})
+                except ModelUnavailable as e:
+                    yield sse({"type": "error", "detail": f"Model unavailable: {e.model}"})
+                except Exception:
+                    logger.exception("study chat failed for scope %s", study_id)
+                    yield sse({
+                        "type": "error",
+                        "detail": "Could not answer that. Check the server logs.",
+                    })
+        except AskBusy as e:
+            # Refused before any work: drop the question row stored above so
+            # no empty turn is left behind.
             try:
                 async with async_session_factory() as session:
-                    async for event in answer_study_question(
-                        session,
-                        user_id=user_id,
-                        papers=papers,
-                        question=payload.question,
-                        history=history,
-                        model=requested_model,
-                        study_id=sid,
-                        chat_notes=chat_notes,
-                        universal_notes=universal_notes,
-                    ):
-                        if event["type"] == "done":
-                            answer = event.get("answer") or ""
-                            model = event.get("model") or ""
-                            cited = event.get("cited") or []
-                            steps = event.get("steps") or []
-                        else:
-                            yield sse(event)
-
-                    turn = await study_repo.add_turn(
-                        session,
-                        user_id=user_id,
-                        study_id=sid,
-                        conversation_id=conversation_id,
-                        role="assistant",
-                        content=answer,
-                        model=model,
-                        citations=cited,
-                        agent_steps=steps,
-                    )
+                    await study_repo.delete_turn(session, user_turn["id"], user_id)
                     await session.commit()
-
-                yield sse({
-                    "type": "done",
-                    "turn_id": str(turn["id"]),
-                    "answer": answer,
-                    "model": model,
-                    "cited": cited,
-                    "agent_steps": steps,
-                })
-
-                # After `done`, same contract as the note and book-chat
-                # streams. `papers` is this study's list in P-number order —
-                # the same mapping the answer's [[P2:41]] markers use.
-                if grounding.enabled() and answer:
-                    try:
-                        async with async_session_factory() as gsession:
-                            report = await grounding.check_desk_answer(
-                                gsession, papers=papers, answer=answer,
-                                agent_steps=steps, model=model or None,
-                            )
-                            await conv_repo.set_turn_grounding(gsession, turn["id"], report)
-                            await gsession.commit()
-                        yield sse({"type": "grounding", "turn_id": str(turn["id"]), "grounding": report})
-                    except Exception:
-                        logger.exception("grounding check failed for study chat %s", sid)
-            except NoLLMConfigured as e:
-                yield sse({"type": "error", "detail": str(e.model)})
-            except ModelUnavailable as e:
-                yield sse({"type": "error", "detail": f"Model unavailable: {e.model}"})
             except Exception:
-                logger.exception("study chat failed for scope %s", study_id)
-                yield sse({
-                    "type": "error",
-                    "detail": "Could not answer that. Check the server logs.",
-                })
+                logger.exception("could not remove the turn of a refused study chat")
+            yield sse({"type": "error", "detail": e.detail})
 
     return StreamingResponse(
         event_stream(),
