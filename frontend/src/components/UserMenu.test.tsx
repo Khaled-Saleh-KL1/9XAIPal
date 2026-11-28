@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const { logout } = vi.hoisted(() => ({ logout: vi.fn() }));
 vi.mock('../contexts/AuthContext', () => ({
@@ -8,6 +8,9 @@ vi.mock('../contexts/AuthContext', () => ({
 }));
 
 import { UserMenuInline } from './UserMenu';
+import { __resetRegistry } from '../keyboard/registry';
+
+afterEach(() => __resetRegistry());
 
 beforeEach(() => {
   logout.mockReset();
@@ -20,4 +23,18 @@ it('opens the About page from the user menu', async () => {
   await userEvent.click(screen.getByRole('menuitem', { name: 'About 9XAIPal' }));
   expect(window.location.hash).toBe('#/welcome');
   expect(screen.queryByRole('menu')).toBeNull();
+});
+
+it('keyboard: Enter on the avatar opens the menu with "About 9XAIPal" focused; ArrowDown focuses Sign out; Escape returns to the avatar', async () => {
+  const user = userEvent.setup();
+  render(<UserMenuInline />);
+  const avatar = screen.getByRole('button', { name: 'Khaled' });
+  avatar.focus();
+  await user.keyboard('{Enter}');
+  await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
+  expect(screen.getByRole('menuitem', { name: 'About 9XAIPal' })).toHaveFocus();
+  await user.keyboard('{ArrowDown}');
+  expect(screen.getByRole('menuitem', { name: 'Sign out' })).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(avatar).toHaveFocus();
 });

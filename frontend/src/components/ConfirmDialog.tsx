@@ -89,7 +89,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               if (
                 event.key === 'Enter' &&
                 !(event.target instanceof HTMLInputElement) &&
-                !(event.target instanceof HTMLTextAreaElement)
+                !(event.target instanceof HTMLTextAreaElement) &&
+                // Buttons activate natively: Confirm confirms, Cancel cancels.
+                !(event.target instanceof HTMLButtonElement)
               ) {
                 event.preventDefault();
                 settle(true);

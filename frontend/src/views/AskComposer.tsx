@@ -100,7 +100,10 @@ export function AskComposer({
             e.preventDefault();
             send();
           }
-          if (e.key === 'Escape') onCancel();
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            onCancel();
+          }
         }}
       />
       {catalog && catalog.models.length > 0 && (

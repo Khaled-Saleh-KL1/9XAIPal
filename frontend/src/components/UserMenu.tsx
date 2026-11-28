@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import { useAuth } from '../contexts/AuthContext';
 import { WELCOME_HASH } from '../lib/welcomeRoute';
+import { useMenuKeys } from '../keyboard/useMenuKeys';
 import { Pressable, calm, playful, reducedMotionFade } from '../motion';
 
 /**
@@ -27,6 +28,7 @@ export function UserMenuInline() {
   const nameRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
+  const onMenuKeyDown = useMenuKeys({ open, menuRef: popRef, triggerRef: nameRef, close: () => setOpen(false) });
 
   // ⚠ The menu is rendered into document.body at a fixed position, not as a
   // child of the badge. The badge lives inside each view's header, and the
@@ -51,18 +53,15 @@ export function UserMenuInline() {
       if (nameRef.current?.contains(t) || popRef.current?.contains(t)) return;
       setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     // A fixed-position menu does not follow the badge if the page scrolls or
     // the window resizes; closing is simpler than tracking, and the menu is
     // one button.
     const onMove = () => setOpen(false);
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onMove);
     window.addEventListener('scroll', onMove, true);
     return () => {
       window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onMove);
       window.removeEventListener('scroll', onMove, true);
     };
@@ -91,6 +90,7 @@ export function UserMenuInline() {
           ref={popRef}
           className="user-menu-pop"
           role="menu"
+          onKeyDown={onMenuKeyDown}
           style={{ top: pos.top, right: pos.right, transformOrigin: 'top right' }}
           initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85, y: -6 }}
           animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}

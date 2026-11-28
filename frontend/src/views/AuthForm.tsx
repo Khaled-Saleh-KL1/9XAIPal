@@ -4,6 +4,7 @@ import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import { useAuth } from '../contexts/AuthContext';
 import { Pressable, usePauseWhenHidden } from '../motion';
 import { gentle, reducedMotionFade } from '../motion/springs';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 const inputStyle = {
   background: 'var(--bg-2)',
@@ -56,6 +57,7 @@ export function AuthForm({
       style={{ background: 'var(--bg)', border: '1px solid var(--border)', boxShadow: '0 20px 60px -20px rgba(0,0,0,0.18)' }}
     >
       <div className="px-7 pt-7 pb-2">
+        <div className="flex items-start justify-between gap-3">
         <AnimatePresence mode="wait" initial={false}>
           <m.h2
             key={mode}
@@ -70,6 +72,8 @@ export function AuthForm({
             {mode === 'login' ? 'Welcome back' : 'Create an account'}
           </m.h2>
         </AnimatePresence>
+        <KeyboardButton />
+        </div>
         <AnimatePresence mode="wait" initial={false}>
           <m.p
             key={mode}
@@ -98,7 +102,7 @@ export function AuthForm({
           placeholder="Email"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          className="w-full rounded-md px-3 py-2 text-[13px] outline-none"
+          className="w-full rounded-md px-3 py-2 text-[13px]"
           style={inputStyle}
         />
         <input
@@ -108,7 +112,7 @@ export function AuthForm({
           placeholder="Password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className="w-full rounded-md px-3 py-2 text-[13px] outline-none"
+          className="w-full rounded-md px-3 py-2 text-[13px]"
           style={inputStyle}
         />
         <AnimatePresence initial={false}>
@@ -126,7 +130,7 @@ export function AuthForm({
                 placeholder="Display name (optional)"
                 value={displayName}
                 onChange={(event) => setDisplayName(event.target.value)}
-                className="w-full rounded-md px-3 py-2 text-[13px] outline-none"
+                className="w-full rounded-md px-3 py-2 text-[13px]"
                 style={inputStyle}
               />
             </m.div>

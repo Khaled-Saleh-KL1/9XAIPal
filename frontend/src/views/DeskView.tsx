@@ -5,6 +5,7 @@ import { BetaBadge } from '../components/BetaBadge';
 import { IconBack, IconPencil, IconPlus, IconTrash } from '../components/Icons';
 import { UserMenuInline } from '../components/UserMenu';
 import { NoteWall } from './NoteWall';
+import { useScreenRegion } from '../keyboard/hooks';
 import { PaperPicker } from './PaperPicker';
 import { ShelfGroups } from '../components/ShelfGroups';
 import { reloadModelCatalog } from '../components/ModelPicker';
@@ -41,6 +42,7 @@ import {
   type StudyPaper,
   type StudyTurn,
 } from '../api';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 /**
  * The desk: a place to work on papers without opening them.
@@ -82,6 +84,11 @@ export function DeskView({
   onOpenPaper: (documentId: string, sequenceId?: number) => void;
 }) {
   const confirm = useConfirm();
+  // One region per desk page. A different ref object per page makes the hook
+  // re-register when the page flips, since the element itself is swapped.
+  const wallRef = useRef<HTMLElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  useScreenRegion('desk', page === 'notes' ? wallRef : gridRef);
   const reducedMotion = useReducedMotion();
   const [mobileLayout, setMobileLayout] = useState(
     () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 820px)').matches),
@@ -594,7 +601,8 @@ export function DeskView({
             ? 'read across papers without opening them'
             : 'notes that outlived the question'}
         </span>
-        <div style={{ marginLeft: 'auto' }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <KeyboardButton />
           <UserMenuInline />
         </div>
       </header>
@@ -612,9 +620,10 @@ export function DeskView({
           onCreate={() => void addNote('universal')}
           onSave={(id, patch) => void saveNote('universal', id, patch)}
           onDelete={(id) => void removeNote('universal', id)}
+          ref={wallRef}
         />
       ) : (
-        <div className={`desk-grid${boardHidden ? ' is-board-hidden' : ''}`}>
+        <div ref={gridRef} tabIndex={-1} className={`desk-grid${boardHidden ? ' is-board-hidden' : ''}`}>
           {/* Only does anything below 820px (see .rail-backdrop): closes the
               slide-over on an outside tap, same as tapping a scope does. */}
           <m.div

@@ -1,0 +1,1 @@
+{ "default": "test-model", "models": [{ "name": "test-model", "is_cloud": false, "size_bytes": 1000, "available": true, "unavailable_reason": null }] }

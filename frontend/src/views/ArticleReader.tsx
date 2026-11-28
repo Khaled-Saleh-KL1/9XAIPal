@@ -9,6 +9,7 @@ import { bestMatchIndex, makeAnchor } from '../lib/textAnchor';
 import { lastReadSequence, saveReadingPosition, shouldRestorePosition } from '../lib/readingPosition';
 import { ArticleBlock } from './ArticleBlock';
 import { ExtractorPill } from './BookReadingView';
+import { useFocusMainWhenClosed, useScreenRegion } from '../keyboard/hooks';
 import { AskComposer, type ComposerTarget } from './AskComposer';
 import { NoteCardView, PendingNoteCard, type NoteGroup, type PendingNote } from './NoteCard';
 import {
@@ -53,6 +54,8 @@ import {
 } from '../lib/revealMode';
 import { formatRelativeTime } from '../lib/time';
 import { createPacer } from '../lib/pacer';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
+import { useReaderShortcuts } from './useReaderShortcuts';
 import {
   askNoteStream,
   createBookmark as createBookmarkApi,
@@ -297,6 +300,9 @@ export function ArticleReader({
   const [pill, setPill] = useState<{ top: number; left: number } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  useScreenRegion('reader', scrollRef);
+  // A submitted or cancelled composer takes its focused field with it.
+  useFocusMainWhenClosed(!!composer || !!personalComposer);
   const articleRef = useRef<HTMLDivElement>(null);
   // Note: the gutters need no refs. Cards are positioned against the ARTICLE's
   // top edge, and both gutters are grid items in the same row as the article,
@@ -585,7 +591,17 @@ export function ArticleReader({
         { id: targetId, kind: targetKind },
         sideForCard(targetId, targetKind),
       );
-      if (next) void commitDecks(next);
+      if (!next) return;
+      void commitDecks(next);
+      // The grip that had focus is gone once the card joins a deck; hand
+      // focus to the deck's grip so a keyboard user isn't dropped on <body>.
+      const deck = next.find((d) => d.members.some((m) => m.id === targetId)) ?? next.find((d) => d.id === targetId);
+      requestAnimationFrame(() => {
+        const grip = deck
+          ? document.querySelector<HTMLElement>(`[data-drag-id="${deck.id}"] .card-grip`)
+          : null;
+        (grip ?? scrollRef.current)?.focus();
+      });
     },
     [sideForCard, commitDecks],
   );
@@ -1351,63 +1367,6 @@ export function ArticleReader({
     });
   }, [topmostBlock, suggestSide]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const typing =
-        target &&
-        (target.tagName === 'TEXTAREA' ||
-          target.tagName === 'INPUT' ||
-          target.isContentEditable);
-      if (typing) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key === 'a') {
-        e.preventDefault();
-        const cap = articleRef.current ? captureSelection(articleRef.current) : null;
-        if (cap) openComposerFromSelection();
-        else openComposerAtViewport();
-      }
-      if (e.key === 'n') {
-        e.preventDefault();
-        const cap = articleRef.current ? captureSelection(articleRef.current) : null;
-        if (cap) openPersonalComposerFromSelection();
-        else openPersonalComposerAtViewport();
-      }
-      if (e.key === 'b') {
-        // Bookmark reuses the same "topmost block" rule as the bar's button.
-        // Selection wins if there is one: a bookmark over a passage is a more
-        // specific intent than "wherever I'm looking."
-        e.preventDefault();
-        const cap = articleRef.current ? captureSelection(articleRef.current) : null;
-        if (cap) bookmarkFromSelection();
-        else bookmarkHere();
-      }
-      if (e.key === 'i') {
-        e.preventDefault();
-        setPanel((p) => (p ? null : 'contents'));
-      }
-      if (e.key === 'p') {
-        e.preventDefault();
-        onOpenDesk?.(deskScopeRef.current ?? 'library');
-      }
-      if (e.key === 'Escape') {
-        setComposer(null);
-        setPersonalComposer(null);
-        setPill(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [
-    openComposerFromSelection,
-    openComposerAtViewport,
-    openPersonalComposerFromSelection,
-    openPersonalComposerAtViewport,
-    bookmarkFromSelection,
-    bookmarkHere,
-  ]);
-
   // ── Asking ──────────────────────────────────────────────────────────────
   const runNote = useCallback(
     async (draft: PendingNote, anchor: {
@@ -2069,20 +2028,34 @@ export function ArticleReader({
     if (stepping && revealCursor != null) saveRevealCursor(paperId, revealCursor);
   }, [stepping, revealCursor, paperId]);
 
-  // → reveals the next block. Not ArrowDown or Space, which both scroll: a
-  // reader holding one to move down the page would tear through the paper.
-  useEffect(() => {
-    if (!stepping) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'ArrowRight' || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      e.preventDefault();
-      revealNext();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [stepping, revealNext]);
+  useReaderShortcuts({
+    ask: () => {
+      const cap = articleRef.current ? captureSelection(articleRef.current) : null;
+      if (cap) openComposerFromSelection();
+      else openComposerAtViewport();
+    },
+    note: () => {
+      const cap = articleRef.current ? captureSelection(articleRef.current) : null;
+      if (cap) openPersonalComposerFromSelection();
+      else openPersonalComposerAtViewport();
+    },
+    bookmark: () => {
+      // Bookmark reuses the same "topmost block" rule as the bar's button.
+      // Selection wins if there is one: a bookmark over a passage is a more
+      // specific intent than "wherever I'm looking."
+      const cap = articleRef.current ? captureSelection(articleRef.current) : null;
+      if (cap) bookmarkFromSelection();
+      else bookmarkHere();
+    },
+    toggleContents: () => setPanel((p) => (p ? null : 'contents')),
+    openDesk: () => onOpenDesk?.(deskScopeRef.current ?? 'library'),
+    cancel: () => {
+      setComposer(null);
+      setPersonalComposer(null);
+      setPill(null);
+    },
+    revealNext: stepping ? revealNext : null,
+  });
 
   return (
     <PageMapProvider value={pageMap}>
@@ -2240,6 +2213,7 @@ export function ArticleReader({
           </button>
 
           <span className="reader-meta">{Math.round(readProgress * 100)}%</span>
+          <KeyboardButton className="reader-chip" />
           <span className="reader-sep" />
           <UserMenuInline />
         </div>
@@ -2279,7 +2253,7 @@ export function ArticleReader({
 
       <Toast notice={notice} onDismiss={() => setNotice(null)} />
 
-      <div className="reader-scroll thin-scroll" ref={scrollRef} onScroll={onScroll}>
+      <div className="reader-scroll thin-scroll" ref={scrollRef} tabIndex={0} onScroll={onScroll}>
         {loadError && <div className="reader-notice is-error">{loadError}</div>}
 
         {doc && doc.blocks.length === 0 && !loadError && (
