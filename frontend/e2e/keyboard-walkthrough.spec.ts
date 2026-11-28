@@ -90,6 +90,11 @@ test.describe('keyboard-only walkthrough', () => {
     // Processing overlay: focus stays trapped inside it while it is up.
     const overlay = page.getByTestId('processing-overlay');
     await expect(overlay).toBeVisible();
+    // The upload sheet finishes closing ~300ms after the overlay opens; it must not take
+    // focus back to "Add paper" (behind the overlay). Wait past that, then check.
+    await page.waitForTimeout(1000);
+    expect(await overlay.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await expectFocusVisible(page);
     for (let i = 0; i < 6; i++) {
       await press(page, 'Tab');
       expect(await overlay.evaluate((el) => el.contains(document.activeElement))).toBe(true);
@@ -105,6 +110,22 @@ test.describe('keyboard-only walkthrough', () => {
     await page.keyboard.press('Enter');
     await expect(overlay).toHaveCount(0);
     await expectLibraryMainFocused(page);
+
+    // 5b. A delete confirm opened by keyboard: Enter on "Cancel" cancels, it never confirms.
+    const papersBefore = state.papers.length;
+    await tabTo(page, 'Delete this paper');
+    await expectFocusVisible(page);
+    const deleteButton = await page.evaluate(() => (document.activeElement as HTMLElement).getAttribute('aria-label'));
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: /Delete/ })).toBeVisible();
+    await press(page, 'Shift+Tab');
+    expect(await activeName(page)).toBe('Cancel');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(state.papers).toHaveLength(papersBefore);
+    // Focus is back on the delete button it came from, ring visible.
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement).getAttribute('aria-label'))).toBe(deleteButton);
+    await expectFocusVisible(page);
 
     // 6. Import by URL: "or paste a link" under Research paper.
     await tabTo(page, 'Add paper');
@@ -191,6 +212,49 @@ test.describe('keyboard-only walkthrough', () => {
     await page.keyboard.press('b');
     await expect.poll(() => state.personal['article-1'].bookmarks.length).toBe(1);
 
+    // 4b. Delete the bookmark from the Contents panel: focus stays inside the panel.
+    await page.keyboard.press('i');
+    const marg = page.getByRole('dialog', { name: 'Contents, bookmarks and notes' });
+    await expect(marg).toBeVisible();
+    await tabTo(page, /^Bookmarks/);
+    await waitForFocusSettled(page); // the panel slides in
+    await expectFocusVisible(page);
+    await page.keyboard.press('Enter');
+    await tabTo(page, 'Remove this bookmark');
+    await expectFocusVisible(page);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => state.personal['article-1'].bookmarks.length).toBe(0);
+    await expect.poll(() => activeName(page)).toBe('Close'); // no next row: the panel's Close button
+    await expect(marg).toBeVisible();
+    await expectFocusVisible(page);
+    await page.keyboard.press('Escape');
+    await expect(marg).toHaveCount(0);
+    await expectFocusVisible(page);
+
+    // 4c. Ask a second question, then delete that AI note: focus lands on a card or the reader.
+    await page.keyboard.press('a');
+    await page.keyboard.type('And a second question?');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.note-card.is-ai')).toHaveCount(2);
+    await expect(page.locator('textarea')).toHaveCount(0);
+    await waitForFocusSettled(page);
+    for (let i = 0; i < 80; i++) {
+      await page.keyboard.press('Tab');
+      if (await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement;
+        return !!el.closest('.note-card.is-ai') && el.textContent?.trim() === 'Delete';
+      })) break;
+    }
+    await waitForFocusSettled(page);
+    await expectFocusVisible(page);
+    await press(page, 'Enter');
+    expect(await activeName(page)).toBe('Really?');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.note-card.is-ai')).toHaveCount(1);
+    await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+    await waitForFocusSettled(page);
+    await expectFocusVisible(page);
+
     // 5. Card stacking: grip, M, ArrowDown, Enter.
     await tabTo(page, 'Move this card (M)');
     await waitForFocusSettled(page); // Tab scrolls the card into view smoothly
@@ -233,6 +297,15 @@ test.describe('keyboard-only walkthrough', () => {
     await expectFocusVisible(page);
     await press(page, 'ArrowDown');
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect.poll(() => activeName(page)).toMatch(/^Chats · 1/);
+    await expectFocusVisible(page);
+
+    // 8b. Choose a chat from the list: the menu closes and focus returns to the toggle (not body).
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await expect.poll(() => activeName(page)).toMatch(/Summarise everything/);
+    await page.keyboard.press('Enter');
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect.poll(() => activeName(page)).toMatch(/^Chats · 1/);
     await expectFocusVisible(page);

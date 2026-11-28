@@ -144,15 +144,20 @@ export async function mockApi(page: Page): Promise<MockState> {
         : route.fulfill({ status: 200, contentType: 'application/pdf', body: readFileSync(SAMPLE_PDF) });
     }
     if ((m = path.match(/^\/papers\/([^/]+)\/notes$/))) return json(route, { notes: state.aiNotes[m[1]] ?? [] });
+    if ((m = path.match(/^\/papers\/([^/]+)\/notes\/([^/]+)$/)) && method === 'DELETE') {
+      state.aiNotes[m[1]] = (state.aiNotes[m[1]] ?? []).filter((n) => n.id !== m![2]);
+      return route.fulfill({ status: 204 });
+    }
     if (/^\/papers\/[^/]+\/chat$/.test(path)) return json(route, { turns: [], is_sub_thread: false, depth: 0, max_depth: 3 });
     if (/^\/papers\/[^/]+\/conversations$/.test(path)) return json(route, { conversations: [] });
     if ((m = path.match(/^\/papers\/([^/]+)\/(notes|ask)\/stream$/)) && method === 'POST') {
+      const noteId = `n${nextId++}`;
       if (m[2] === 'notes') {
         // The reader refetches GET /notes once the stream is done, so keep the note.
         const b = body();
         const anchor = (b.anchor ?? {}) as Json;
         (state.aiNotes[m[1]] ??= []).push({
-          id: 'n1', anchor_sequence_id: anchor.sequence_id ?? 0, anchor_chunk_id: anchor.chunk_id ?? null,
+          id: noteId, anchor_sequence_id: anchor.sequence_id ?? 0, anchor_chunk_id: anchor.chunk_id ?? null,
           anchor_kind: anchor.kind ?? 'block', anchor_quote: anchor.quote ?? null, anchor_image_path: null,
           question: String(b.question ?? ''), answer: 'A canned answer.', cited_sequence_ids: [],
           retrieval_mode: 'local', scope: 'anchor', agent_steps: [], grounding: null, model: 'test-model',
@@ -161,10 +166,10 @@ export async function mockApi(page: Page): Promise<MockState> {
         });
       }
       return sse(route, [
-        { type: 'created', note_id: 'n1' },
+        { type: 'created', note_id: noteId },
         { type: 'token', text: 'A canned ' },
         { type: 'token', text: 'answer.' },
-        { type: 'done', note_id: 'n1', answer: 'A canned answer.', model: 'test-model', retrieval_mode: 'local', cited_sequence_ids: [], agent_steps: [], context_type: 'LOCAL', router_reason: '', citations: [], conversation_id: 'c1', turn_id: 't1' },
+        { type: 'done', note_id: noteId, answer: 'A canned answer.', model: 'test-model', retrieval_mode: 'local', cited_sequence_ids: [], agent_steps: [], context_type: 'LOCAL', router_reason: '', citations: [], conversation_id: 'c1', turn_id: 't1' },
       ]);
     }
     if ((m = path.match(/^\/papers\/([^/]+)$/))) {
