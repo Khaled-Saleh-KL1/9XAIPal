@@ -109,6 +109,7 @@ function dropFiles(target: Element, files: File[]) {
 }
 
 beforeEach(() => {
+  __resetFocus();
   vi.clearAllMocks();
   mocks.paperMotionProps.clear();
   mocks.deletePaper.mockResolvedValue(undefined);
