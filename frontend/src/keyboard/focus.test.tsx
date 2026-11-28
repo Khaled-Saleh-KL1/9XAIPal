@@ -45,6 +45,16 @@ describe('focus regions', () => {
     await waitFor(() => expect(document.activeElement).toBe(b));
   });
 
+  it('a request made while no region exists is kept until one registers', async () => {
+    // React can run the incoming screen's passive effect after the frame in which the
+    // outgoing screen's focus handoff was requested.
+    requestRouteFocus();
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    const late = makeRegion();
+    registerMainRegion(late);
+    await waitFor(() => expect(document.activeElement).toBe(late));
+  });
+
   it('registering without a request does not move focus', async () => {
     const a = makeRegion();
     registerMainRegion(a);
@@ -118,5 +128,30 @@ describe('focus regions', () => {
     expect(document.activeElement).toBe(screen.getByTestId('opening'));
     act(() => swap());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('real')));
+  });
+
+  it('a focused screen region that unmounts hands focus to the region that replaces it', async () => {
+    // The route-focus request can land on the outgoing screen (still mounted while it
+    // animates out) before the incoming one exists; its unmount must not strand focus.
+    let swap: () => void = () => {};
+    function Outgoing() {
+      const ref = useRef<HTMLDivElement>(null);
+      useScreenRegion('library', ref);
+      return <div ref={ref} tabIndex={-1} data-testid="outgoing" />;
+    }
+    function Incoming() {
+      const ref = useRef<HTMLDivElement>(null);
+      useScreenRegion('reader', ref);
+      return <div ref={ref} tabIndex={0} data-testid="incoming" />;
+    }
+    function Host() {
+      const [next, setNext] = useState(false);
+      swap = () => setNext(true);
+      return next ? <Incoming /> : <Outgoing />;
+    }
+    render(<Host />);
+    screen.getByTestId('outgoing').focus();
+    act(() => swap());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('incoming')));
   });
 });

@@ -82,3 +82,27 @@ export async function noPointerEvents(page: Page): Promise<() => Promise<number>
   });
   return () => page.evaluate(() => (window as unknown as { __pointerEvents: number }).__pointerEvents);
 }
+
+/**
+ * Waits until the focused element has stopped moving (smooth scroll-into-view,
+ * slide-in transitions), so a ring measured next is measured at rest.
+ */
+export async function waitForFocusSettled(page: Page): Promise<void> {
+  const rect = () =>
+    page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      return el ? JSON.stringify(el.getBoundingClientRect()) : '';
+    });
+  // Margin cards are re-laid out after they mount, so a single quiet interval is not
+  // enough: require the rectangle to stay put across three samples, 120ms apart.
+  await expect
+    .poll(async () => {
+      const first = await rect();
+      for (let i = 0; i < 3; i++) {
+        await page.waitForTimeout(120);
+        if ((await rect()) !== first) return false;
+      }
+      return true;
+    })
+    .toBe(true);
+}

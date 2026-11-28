@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from 'react';
 import type { LayerScope, ScreenScope, ShortcutId } from './catalog';
-import { registerMainRegion, requestRouteFocus } from './focus';
+import { focusMain, registerMainRegion, requestRouteFocus } from './focus';
 import { getVersion, pushLayer, registerShortcut, setScreen, subscribe } from './registry';
 import type { ShortcutHandler } from './registry';
 
@@ -34,13 +34,15 @@ export function useScreenRegion(
   const placeholder = !!opts?.placeholder;
   // Layout cleanups run before React detaches the node, while it can still
   // hold focus; passive cleanups run after, when activeElement is already body.
+  // Any region hands focus on, not only placeholders: a route-focus request can
+  // land on the outgoing screen while it animates out, before the next exists.
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !placeholder) return;
+    if (!el) return;
     return () => {
       if (document.activeElement === el) requestRouteFocus();
     };
-  }, [ref, placeholder]);
+  }, [ref]);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -51,4 +53,18 @@ export function useScreenRegion(
       releaseScreen();
     };
   }, [scope, ref, placeholder]);
+}
+
+/**
+ * When `open` goes true to false (a composer submitted or cancelled), its field
+ * unmounts and focus falls to <body>, which strands a keyboard user. Hand focus
+ * back to the screen's main region, unless it already landed somewhere real.
+ */
+export function useFocusMainWhenClosed(open: boolean): void {
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (wasOpen.current && !open && (!active || active === document.body)) focusMain();
+    wasOpen.current = open;
+  }, [open]);
 }

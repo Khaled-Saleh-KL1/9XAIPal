@@ -9,7 +9,7 @@ import { bestMatchIndex, makeAnchor } from '../lib/textAnchor';
 import { lastReadSequence, saveReadingPosition, shouldRestorePosition } from '../lib/readingPosition';
 import { ArticleBlock } from './ArticleBlock';
 import { ExtractorPill } from './BookReadingView';
-import { useScreenRegion } from '../keyboard/hooks';
+import { useFocusMainWhenClosed, useScreenRegion } from '../keyboard/hooks';
 import { AskComposer, type ComposerTarget } from './AskComposer';
 import { NoteCardView, PendingNoteCard, type NoteGroup, type PendingNote } from './NoteCard';
 import {
@@ -301,6 +301,8 @@ export function ArticleReader({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   useScreenRegion('reader', scrollRef);
+  // A submitted or cancelled composer takes its focused field with it.
+  useFocusMainWhenClosed(!!composer || !!personalComposer);
   const articleRef = useRef<HTMLDivElement>(null);
   // Note: the gutters need no refs. Cards are positioned against the ARTICLE's
   // top edge, and both gutters are grid items in the same row as the article,

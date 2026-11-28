@@ -3303,6 +3303,8 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
 }
 .chat-convs-row:first-child { border-top: 0; }
 .chat-convs-row:hover, .chat-convs-row.is-on { background: var(--bg-2); }
+/* Rows run edge to edge inside an overflow scroller, which would clip an outer ring. */
+.chat-convs-row:focus-visible { outline-offset: -2px; }
 .chat-convs-title { font-size: 12.5px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-convs-meta { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10px; color: var(--muted); }
 

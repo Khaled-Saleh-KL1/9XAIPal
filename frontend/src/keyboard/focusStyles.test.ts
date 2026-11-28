@@ -78,4 +78,8 @@ describe('global focus ring', () => {
     }
     expect(missing).toEqual([]);
   });
+
+  it('draws the chat-list row ring inside its scroller, which would clip an outer ring', () => {
+    expect(css).toMatch(/\.chat-convs-row:focus-visible\s*\{[^}]*outline-offset:\s*-2px/);
+  });
 });

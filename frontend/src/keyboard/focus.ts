@@ -8,7 +8,9 @@ function flush() {
   scheduled = false;
   if (!pending) return;
   const current = regions[regions.length - 1];
-  if (current && current.el.isConnected) current.el.focus({ preventScroll: true });
+  // No region yet: keep the request, so the next one to register receives it.
+  if (!current || !current.el.isConnected) return;
+  current.el.focus({ preventScroll: true });
   pending = false;
 }
 

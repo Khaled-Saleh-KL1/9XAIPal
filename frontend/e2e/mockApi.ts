@@ -14,8 +14,12 @@ export interface MockState {
   signedIn: boolean;
   papers: Json[];
   personal: Record<string, { bookmarks: Json[]; notes: Json[]; decks: Json[] }>;
+  /** AI margin notes per paper id (what GET /papers/{id}/notes returns). */
+  aiNotes: Record<string, Json[]>;
   stickies: Json[];
   studies: Json[];
+  /** Study/library chat turns per scope (one conversation, id `c1`, once anything is asked). */
+  chatTurns: Record<string, Json[]>;
   /** Requests no handler claimed (answered 404). A walkthrough may assert it stays empty. */
   unmocked: string[];
   /** GET /papers/{id}/progress calls seen per id: the first reports work in progress. */
@@ -39,8 +43,10 @@ export async function mockApi(page: Page): Promise<MockState> {
     signedIn: false,
     papers: fixture<Json[]>('papers.json'),
     personal: {},
+    aiNotes: {},
     stickies: [],
     studies: [],
+    chatTurns: {},
     unmocked: [],
     progressCalls: {},
   };
@@ -137,10 +143,23 @@ export async function mockApi(page: Page): Promise<MockState> {
         ? route.fulfill({ status: 200, contentType: 'text/html', body: articleRaw })
         : route.fulfill({ status: 200, contentType: 'application/pdf', body: readFileSync(SAMPLE_PDF) });
     }
-    if (/^\/papers\/[^/]+\/notes$/.test(path)) return json(route, { notes: [] });
+    if ((m = path.match(/^\/papers\/([^/]+)\/notes$/))) return json(route, { notes: state.aiNotes[m[1]] ?? [] });
     if (/^\/papers\/[^/]+\/chat$/.test(path)) return json(route, { turns: [], is_sub_thread: false, depth: 0, max_depth: 3 });
     if (/^\/papers\/[^/]+\/conversations$/.test(path)) return json(route, { conversations: [] });
-    if (/^\/papers\/[^/]+\/(notes|ask)\/stream$/.test(path) && method === 'POST') {
+    if ((m = path.match(/^\/papers\/([^/]+)\/(notes|ask)\/stream$/)) && method === 'POST') {
+      if (m[2] === 'notes') {
+        // The reader refetches GET /notes once the stream is done, so keep the note.
+        const b = body();
+        const anchor = (b.anchor ?? {}) as Json;
+        (state.aiNotes[m[1]] ??= []).push({
+          id: 'n1', anchor_sequence_id: anchor.sequence_id ?? 0, anchor_chunk_id: anchor.chunk_id ?? null,
+          anchor_kind: anchor.kind ?? 'block', anchor_quote: anchor.quote ?? null, anchor_image_path: null,
+          question: String(b.question ?? ''), answer: 'A canned answer.', cited_sequence_ids: [],
+          retrieval_mode: 'local', scope: 'anchor', agent_steps: [], grounding: null, model: 'test-model',
+          requested_model: null, margin_side: b.margin_side ?? 'right', parent_note_id: null,
+          created_at: new Date().toISOString(),
+        });
+      }
       return sse(route, [
         { type: 'created', note_id: 'n1' },
         { type: 'token', text: 'A canned ' },
@@ -210,15 +229,35 @@ export async function mockApi(page: Page): Promise<MockState> {
       return json(route, study);
     }
     if ((m = path.match(/^\/studies\/([^/]+)\/(chat|conversations|papers)(\/stream)?$/))) {
+      const turns = (state.chatTurns[m[1]] ??= []);
       if (m[2] === 'chat' && m[3]) {
+        const now = new Date().toISOString();
+        const answer = 'A canned answer.';
+        turns.push(
+          { id: `turn-${nextId++}`, role: 'user', content: String(body().question ?? ''), model: null, cited: [], agent_steps: [], grounding: null, created_at: now },
+          { id: `turn-${nextId++}`, role: 'assistant', content: answer, model: 'test-model', cited: [], agent_steps: [], grounding: null, created_at: now },
+        );
         return sse(route, [
-          { type: 'token', text: 'A canned answer.' },
-          { type: 'done', turn_id: 't1', conversation_id: 'c1', answer: 'A canned answer.', model: 'test-model', cited: [], agent_steps: [] },
+          { type: 'created', conversation_id: 'c1' },
+          { type: 'token', text: 'A canned ' },
+          { type: 'token', text: 'answer.' },
+          { type: 'done', turn_id: 't1', answer, model: 'test-model', cited: [], agent_steps: [] },
         ]);
       }
-      if (m[2] === 'chat') return json(route, { conversation_id: null, turns: [] });
-      if (m[2] === 'conversations') return json(route, { conversations: [] });
+      if (m[2] === 'chat') return json(route, { conversation_id: turns.length ? 'c1' : null, turns });
+      if (m[2] === 'conversations') {
+        return json(route, {
+          conversations: turns.length
+            ? [{ conversation_id: 'c1', turn_count: turns.length, started_at: null, last_at: null, first_user_message: String(turns[0].content) }]
+            : [],
+        });
+      }
       return json(route, { papers: [] });
+    }
+    if (path === '/studies/library' && method === 'GET') {
+      // The "whole library" scope: every paper, numbered in list order.
+      const papers = state.papers.map((p, i) => ({ id: p.id, title: p.title ?? p.filename, page_count: p.page_count, status: p.status, paper: i + 1 }));
+      return json(route, { study: { id: 'library', name: 'Whole library', description: null, paper_count: papers.length, created_at: null, updated_at: null }, papers });
     }
     if ((m = path.match(/^\/studies\/([^/]+)$/))) {
       const study = state.studies.find((s) => s.id === m![1]);
