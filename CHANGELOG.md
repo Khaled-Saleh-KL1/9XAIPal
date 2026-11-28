@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Fair AI sharing: one user can run one heavy LLM request at a time (`ASK_MAX_INFLIGHT_PER_USER`,
+  429 for the second) and a request waits at most 60 s (`ASK_ACQUIRE_TIMEOUT_S`) for a free slot
+  before a 503 "busy, try again".
+- Covers render within an 8-megapixel budget and a failed render is remembered; the API container
+  has a 3G memory ceiling (`API_MEM_LIMIT`).
+- Rate limits (general and login) key on the real client address behind nginx, trusting
+  `X-Real-IP` only from the proxy (`TRUSTED_PROXY_CIDRS` setting `trusted_proxy_cidrs`).
+- The URL-fetch guard also refuses CGNAT, benchmarking, reserved and unique-local ranges and IPv4
+  hidden inside IPv6.
+- Upload limit lowered from 500 MB to 300 MB; nginx allows large bodies only on the upload routes.
+- Deploys: Python base images pinned by digest; the MinerU worker image is built once and only
+  when its Dockerfile, `pyproject.toml` or `uv.lock` changed, otherwise the workers are restarted.
 - Extraction uses the shared always-on MinerU server when `MINERU_API_URL` is set (production
   default `http://mineru-shared:8000`), falling back to a local `mineru-api` subprocess when it
   is unset, empty or unhealthy, or fails mid-document. The workers join their own external network
