@@ -16,7 +16,7 @@ function Harness() {
       {open && (
         <div ref={menuRef} role="menu" onKeyDown={onKeyDown}>
           <button role="menuitem">one</button>
-          <button role="menuitem">two</button>
+          <button role="menuitem" onClick={() => setOpen(false)}>two</button>
           <button role="menuitem">three</button>
         </div>
       )}
@@ -66,6 +66,23 @@ describe('useMenuKeys', () => {
     await user.keyboard('{Tab}');
     expect(screen.queryByRole('menu')).toBeNull();
     expect(screen.getByText('trigger')).toHaveFocus();
+  });
+
+  it('choosing an item closes the menu and focus returns to the trigger, not body', async () => {
+    const user = await openMenu();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.getByText('trigger')).toHaveFocus();
+  });
+
+  it('choosing an item whose action moved focus elsewhere leaves focus there', async () => {
+    const user = await openMenu();
+    const elsewhere = document.createElement('button');
+    document.body.appendChild(elsewhere);
+    screen.getByText('two').addEventListener('click', () => elsewhere.focus());
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(elsewhere).toHaveFocus();
+    elsewhere.remove();
   });
 
   it('the guide shortcut ? is suppressed while the menu is open', async () => {

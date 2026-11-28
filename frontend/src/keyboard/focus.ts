@@ -58,6 +58,29 @@ export function neighbourFor(el: Element, itemSelector: string): HTMLElement | n
   return prev[prev.length - 1] ?? null;
 }
 
+const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Call before removing an item; call the result after. Focus then lands on the
+ * first focusable thing in the neighbouring item, else on `fallback` (the main
+ * region by default), so deleting never drops focus to <body>.
+ */
+export function focusAfterRemoval(
+  from: Element | null,
+  itemSelector: string,
+  fallback: () => unknown = focusMain,
+): () => void {
+  const item = from?.closest(itemSelector) ?? null;
+  const next = item ? neighbourFor(item, itemSelector) : null;
+  return () => {
+    requestAnimationFrame(() => {
+      const target = next?.isConnected ? (next.matches(FOCUSABLE) ? next : next.querySelector<HTMLElement>(FOCUSABLE)) : null;
+      if (target) target.focus();
+      else fallback();
+    });
+  };
+}
+
 /** Tests only. */
 export function __resetFocus(): void {
   regions = [];

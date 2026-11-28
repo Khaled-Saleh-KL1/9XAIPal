@@ -1,4 +1,4 @@
-import { useEffect, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
 import { useLayer } from './hooks';
 
 const ITEM = '[role="menuitem"]:not([disabled])';
@@ -30,6 +30,19 @@ export function useMenuKeys(opts: {
     return () => cancelAnimationFrame(id);
   }, [open, menuRef]);
 
+  // Choosing an item closes the menu without Escape/Tab, so the focused item
+  // vanishes. Return focus to the trigger unless the action moved it elsewhere.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      const active = document.activeElement;
+      // The menu may still be in its exit animation, so test for a menu ancestor.
+      if (!active || active === document.body || active.closest('[role="menu"]')) {
+        triggerRef.current?.focus();
+      }
+    }
+    wasOpen.current = open;
+  });
   useLayer(open, closeAndReturn);
 
   return (e) => {

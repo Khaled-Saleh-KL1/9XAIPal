@@ -9,6 +9,7 @@ import {
   useCardDrag,
   type CardDrag,
 } from './NoteChrome';
+import { focusAfterRemoval } from '../keyboard/focus';
 import type { StudyState } from './NoteCard';
 import type { PersonalNote } from '../lib/personalNotes';
 
@@ -139,7 +140,14 @@ export function PersonalNoteCard({
           <button type="button" onClick={() => setEditing(true)}>
             Edit
           </button>
-          <button type="button" onClick={() => onDelete(note.id)}>
+          <button
+            type="button"
+            onClick={(e) => {
+              const restore = focusAfterRemoval(e.currentTarget, '.note-card, .note-body');
+              onDelete(note.id);
+              restore();
+            }}
+          >
             Delete
           </button>
           {onFlip && (

@@ -4,6 +4,7 @@ import { formatRelativeTime } from '../lib/time';
 import type { NoteGroup } from './NoteCard';
 import type { NoteDeck, PersonalBookmark, PersonalNote } from '../lib/personalNotes';
 import type { OutlineEntry } from '../api';
+import { focusAfterRemoval } from '../keyboard/focus';
 import { useShortcut } from '../keyboard/hooks';
 import { useFocusTrap } from '../motion/useFocusTrap';
 import { calm, gentle, reducedMotionFade } from '../motion/springs';
@@ -311,7 +312,14 @@ export function MarginaliaPanel({
                   <button
                     type="button"
                     className="marg-row-drop"
-                    onClick={() => onRemoveBookmark(b.id)}
+                    onClick={(e) => {
+                      const restore = focusAfterRemoval(
+                        e.currentTarget, '.marg-row.is-bookmark',
+                        () => panelRef.current?.querySelector<HTMLElement>('.marg-close')?.focus(),
+                      );
+                      onRemoveBookmark(b.id);
+                      restore();
+                    }}
                     title="Remove this bookmark"
                     aria-label="Remove this bookmark"
                   >

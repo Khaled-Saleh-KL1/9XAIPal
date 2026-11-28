@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { focusAfterRemoval } from '../keyboard/focus';
 import { m, useReducedMotion } from 'motion/react';
 import ReactMarkdown from 'react-markdown';
 import { MARKDOWN_REMARK, MARKDOWN_REHYPE , MARKDOWN_COMPONENTS } from '../lib/markdown';
@@ -194,7 +195,7 @@ function Quote({ kind, quote }: { kind: string; quote: string | null }) {
  * phrased. Arming the button rather than opening a dialog keeps the cost of a
  * deliberate delete at two clicks and the cost of a misclick at zero.
  */
-function DeleteButton({ onConfirm }: { onConfirm: () => void }) {
+function DeleteButton({ onConfirm }: { onConfirm: (button: HTMLElement) => void }) {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return;
@@ -205,7 +206,7 @@ function DeleteButton({ onConfirm }: { onConfirm: () => void }) {
     <button
       type="button"
       className={armed ? 'is-armed' : ''}
-      onClick={() => (armed ? onConfirm() : setArmed(true))}
+      onClick={(e) => (armed ? onConfirm(e.currentTarget) : setArmed(true))}
     >
       {armed ? 'Really?' : 'Delete'}
     </button>
@@ -396,7 +397,13 @@ export function NoteCardView({
         ) : (
           <div className="note-actions note-actions-quiet">
             <button type="button" onClick={() => setComposing(true)}>Follow up</button>
-            <DeleteButton onConfirm={() => onDelete(group.root.id)} />
+            <DeleteButton
+              onConfirm={(button) => {
+                const restore = focusAfterRemoval(button, '.note-card, .note-body');
+                onDelete(group.root.id);
+                restore();
+              }}
+            />
             {onFlip && (
               <button
                 type="button"
