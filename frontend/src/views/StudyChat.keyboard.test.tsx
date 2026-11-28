@@ -61,6 +61,23 @@ describe('StudyChat focus', () => {
     expect(box).not.toHaveFocus();
   });
 
+  it('does not refocus the box after a chip question that follows a box question', () => {
+    const { rerender } = render(chat(null));
+    const box = screen.getByRole('textbox');
+    box.focus();
+    fireEvent.change(box, { target: { value: 'a question' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    box.blur();
+    rerender(chat(pendingTurn));
+    rerender(chat(null));
+    expect(box).toHaveFocus(); // first answer: refocused as before
+    box.blur();
+    fireEvent.click(screen.getAllByRole('button').find((b) => b.closest('.chat-openers'))!);
+    rerender(chat(pendingTurn));
+    rerender(chat(null));
+    expect(box).not.toHaveFocus();
+  });
+
   it('leaves focus alone when the reader moved elsewhere while waiting', () => {
     const { rerender } = render(chat(null));
     const box = screen.getByRole('textbox');

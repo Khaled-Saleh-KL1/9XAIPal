@@ -43,6 +43,12 @@ describe('usePickup', () => {
     expect(h.onMove).toHaveBeenCalledTimes(2);
   });
 
+  it('does not pick up on the comma key of a layout that puts it on KeyM (AZERTY)', () => {
+    const { h, grip } = setup();
+    fireEvent.keyDown(grip, { key: ',', code: 'KeyM' });
+    expect(h.onPickUp).not.toHaveBeenCalled();
+  });
+
   it('works when the layout gives a non-Latin key with code KeyM', () => {
     const { h, grip } = setup();
     fireEvent.keyDown(grip, { key: 'ئ', code: 'KeyM' });

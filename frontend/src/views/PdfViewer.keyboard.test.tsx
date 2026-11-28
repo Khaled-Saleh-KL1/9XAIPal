@@ -42,6 +42,16 @@ describe('PdfViewer page keys', () => {
     expect(screen.getByTestId('page')).toHaveTextContent('2');
   });
 
+  it('Ctrl/Alt/Meta + PageDown/PageUp (browser tab switching) are not swallowed', () => {
+    setup();
+    const region = document.querySelector('[tabindex="0"]') as HTMLElement;
+    for (const mod of ['ctrlKey', 'altKey', 'metaKey']) {
+      const down = fireEvent.keyDown(region, { key: 'PageDown', [mod]: true });
+      expect(down).toBe(true); // not default-prevented
+    }
+    expect(screen.getByTestId('page')).toHaveTextContent('1');
+  });
+
   it('PageDown in the page-number input does not change page', () => {
     setup();
     fireEvent.keyDown(screen.getByDisplayValue('1'), { key: 'PageDown' });

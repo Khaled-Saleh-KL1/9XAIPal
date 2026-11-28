@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type React from 'react';
 import { isTypingTarget } from './dom';
+import { normalizeKey } from './registry';
 
 export type PickupDir = 'left' | 'right' | 'up' | 'down';
 
@@ -34,7 +35,7 @@ export function usePickup(h: PickupHandlers) {
     const h = handlers.current;
     if (!activeRef.current) {
       if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
-      const isM = e.key === 'm' || e.key === 'M' || e.code === 'KeyM';
+      const isM = normalizeKey(e).toLowerCase() === 'm';
       if (isM || h.extraPickUpKeys?.includes(e.key)) {
         e.preventDefault();
         set(true);

@@ -20,8 +20,15 @@ function changed() {
   subscribers.forEach((fn) => fn());
 }
 
-function normalizeKey(e: KeyboardEvent): string {
-  if (e.key.length === 1 && /[^\x00-\x7f]/.test(e.key)) {
+/**
+ * The key a shortcut should see. On a non-Latin layout `key` is not an ASCII
+ * letter (a single Arabic letter, a two-character ligature, or Unidentified),
+ * so use the physical letter from `code`. Named keys (Dead, Escape, arrows...)
+ * keep their own meaning.
+ */
+export function normalizeKey(e: { key: string; code?: string }): string {
+  if (e.key === '؟') return '?';
+  if (e.key === 'Unidentified' || /[^\x00-\x7f]/.test(e.key)) {
     const m = /^Key([A-Z])$/.exec(e.code ?? '');
     if (m) return m[1].toLowerCase();
   }

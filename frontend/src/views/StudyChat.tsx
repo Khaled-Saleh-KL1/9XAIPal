@@ -283,6 +283,7 @@ export function StudyChat({
     if (wasPending.current && !busy && sentFromBox.current && (!active || active === document.body)) {
       inputRef.current?.focus({ preventScroll: true });
     }
+    if (wasPending.current && !busy) sentFromBox.current = false;
     wasPending.current = busy;
   }, [pending]);
 
@@ -340,7 +341,7 @@ export function StudyChat({
             {papers.length > 0 && (
               <div className="chat-openers">
                 {OPENERS.map((q) => (
-                  <button key={q} type="button" onClick={() => onAsk(q)}>{q}</button>
+                  <button key={q} type="button" onClick={() => { sentFromBox.current = false; onAsk(q); }}>{q}</button>
                 ))}
               </div>
             )}

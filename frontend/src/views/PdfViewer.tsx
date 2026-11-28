@@ -84,7 +84,7 @@ export function PdfViewer({ paper, onBack, onReadStructured, initialPage }: Prop
       className="h-screen flex flex-col overflow-hidden"
       style={{ background: 'var(--bg)' }}
       onKeyDown={(e) => {
-        if (isTypingTarget(e.target)) return;
+        if (isTypingTarget(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
         if (e.key === 'PageUp') {
           e.preventDefault();
           goToPage(currentPage - 1);

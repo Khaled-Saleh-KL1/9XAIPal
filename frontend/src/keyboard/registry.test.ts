@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  __resetRegistry, layerDepth, pushLayer, registerShortcut, registeredIds, setScreen, getScreen,
+  __resetRegistry, layerDepth, normalizeKey, pushLayer, registerShortcut, registeredIds, setScreen, getScreen,
 } from './registry';
 
 function keyDown(target: Element, init: KeyboardEventInit): KeyboardEvent {
@@ -14,6 +14,44 @@ const keyUp = (target: Element, init: KeyboardEventInit) =>
 afterEach(() => {
   __resetRegistry();
   document.body.innerHTML = '';
+});
+
+describe('non-Latin layouts', () => {
+  it('Arabic Shift+/ (؟) opens the guide', () => {
+    const spy = vi.fn();
+    registerShortcut('global.guide', spy);
+    keyDown(document.body, { key: '؟', code: 'Slash', shiftKey: true });
+    expect(spy).toHaveBeenCalledOnce();
+  });
+
+  it('a multi-character key (the لا ligature) falls back to the physical letter', () => {
+    setScreen('reader');
+    const spy = vi.fn();
+    registerShortcut('reader.bookmark', spy);
+    keyDown(document.body, { key: 'لا', code: 'KeyB' });
+    expect(spy).toHaveBeenCalledOnce();
+  });
+
+  it('Unidentified falls back to the physical letter', () => {
+    setScreen('reader');
+    const spy = vi.fn();
+    registerShortcut('reader.bookmark', spy);
+    keyDown(document.body, { key: 'Unidentified', code: 'KeyB' });
+    expect(spy).toHaveBeenCalledOnce();
+  });
+
+  it('a dead key does not become a letter', () => {
+    setScreen('reader');
+    const spy = vi.fn();
+    registerShortcut('reader.ask', spy);
+    keyDown(document.body, { key: 'Dead', code: 'KeyA' });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('normalizeKey keeps ASCII keys, including punctuation on KeyM', () => {
+    expect(normalizeKey({ key: ',', code: 'KeyM' })).toBe(',');
+    expect(normalizeKey({ key: 'ي', code: 'KeyM' })).toBe('m');
+  });
 });
 
 describe('registry', () => {
