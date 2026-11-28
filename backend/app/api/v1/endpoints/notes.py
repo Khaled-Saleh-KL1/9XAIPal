@@ -456,6 +456,13 @@ async def create_note_stream(
                         "detail": "Could not generate this note. Check the server logs.",
                     })
         except AskBusy as e:
+            # Refused before any work: drop the empty note stored above.
+            try:
+                async with async_session_factory() as session:
+                    await note_repo.delete_note(session, note_id)
+                    await session.commit()
+            except Exception:
+                logger.exception("could not remove the note of a refused request")
             yield sse({"type": "error", "detail": e.detail})
 
     return StreamingResponse(

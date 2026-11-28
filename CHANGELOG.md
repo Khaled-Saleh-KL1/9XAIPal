@@ -11,7 +11,7 @@
   `X-Real-IP` only from the proxy (`TRUSTED_PROXY_CIDRS` setting `trusted_proxy_cidrs`).
 - The URL-fetch guard also refuses CGNAT, benchmarking, reserved and unique-local ranges and IPv4
   hidden inside IPv6.
-- Upload limit lowered from 500 MB to 300 MB; nginx allows large bodies only on the upload routes.
+- Upload limit lowered from 500 MB to 300 MB; nginx allows large bodies only on the upload routes (50m elsewhere), and a chat question takes at most 4 images.
 - Deploys: Python base images pinned by digest; the MinerU worker image is built once and only
   when its Dockerfile, `pyproject.toml` or `uv.lock` changed, otherwise the workers are restarted.
 - Extraction uses the shared always-on MinerU server when `MINERU_API_URL` is set (production

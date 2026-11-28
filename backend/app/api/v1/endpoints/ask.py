@@ -6,7 +6,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_ask_limiter, ask_slot, AskBusy, get_current_user
@@ -32,6 +32,10 @@ def _serialize_sse_event(event: dict) -> str:
 # Tested up to L3; deeper nesting is disabled in the UI and rejected by /ask.
 MAX_SUB_THREAD_DEPTH = 3
 
+# Images per question. Each is <= 8 MB in the UI (~10.7 MB as base64), so this
+# many fit the 50m nginx default with margin.
+MAX_ASK_IMAGES = 4
+
 
 class AskPayload(BaseModel):
     query: str
@@ -54,7 +58,9 @@ class AskPayload(BaseModel):
     # screenshot of a figure into the chat). Base64-encoded raw bytes, no
     # `data:image/...;base64,` prefix. Passed through to the multimodal Ollama
     # request so vision-capable models like gemma4 can actually see the image.
-    images_b64: Optional[list[str]] = None
+    # At most MAX_ASK_IMAGES: nginx sizes its body limit for this many
+    # (backend/nginx/9xaipal.conf); the chat UI enforces the same number.
+    images_b64: Optional[list[str]] = Field(default=None, max_length=MAX_ASK_IMAGES)
 
     # === Sub-thread (nested tangent) support ===
     # parent_turn_id: the turn this message is a reply to inside a sub-thread.

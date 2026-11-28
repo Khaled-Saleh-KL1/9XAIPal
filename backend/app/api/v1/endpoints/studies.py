@@ -480,6 +480,14 @@ async def chat_stream(
                         "detail": "Could not answer that. Check the server logs.",
                     })
         except AskBusy as e:
+            # Refused before any work: drop the question row stored above so
+            # no empty turn is left behind.
+            try:
+                async with async_session_factory() as session:
+                    await study_repo.delete_turn(session, user_turn["id"], user_id)
+                    await session.commit()
+            except Exception:
+                logger.exception("could not remove the turn of a refused study chat")
             yield sse({"type": "error", "detail": e.detail})
 
     return StreamingResponse(

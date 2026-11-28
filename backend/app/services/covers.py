@@ -17,6 +17,7 @@ source PDF — so there is no invalidation problem to solve here. Deleting the
 paper deletes the cover with it.
 """
 
+import time
 from pathlib import Path
 from typing import Optional
 from uuid import UUID
@@ -39,6 +40,10 @@ _QUALITY = 78
 # for a bitmap of hundreds of millions of pixels, and that allocation happens
 # in the API process.
 _MAX_PIXELS = 8_000_000
+
+# A failed render is not retried for this long, then it gets another chance
+# (a transient failure must not mean "no cover" for good).
+_FAILURE_RETRY_S = 24 * 3600
 
 
 def cover_path(document_id: UUID | str) -> Path:
@@ -80,8 +85,15 @@ def render_cover(document_id: UUID | str, filename: Optional[str]) -> Optional[P
     if out.exists() and out.stat().st_size > 0:
         return out
 
-    if _failed_marker(document_id).exists():
-        return None
+    marker = _failed_marker(document_id)
+    try:
+        age = time.time() - marker.stat().st_mtime
+    except FileNotFoundError:
+        age = None
+    if age is not None:
+        if age < _FAILURE_RETRY_S:
+            return None
+        marker.unlink(missing_ok=True)  # old failure: try once more
 
     src = _source_pdf(document_id, filename)
     if not src:

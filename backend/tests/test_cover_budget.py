@@ -75,3 +75,22 @@ def test_delete_cover_clears_the_failure_marker(storage):
     covers.render_cover(doc_id, None)
     covers.delete_cover(doc_id)
     assert not list((storage / "covers").iterdir())
+
+
+def test_failure_marker_expires_after_a_day(storage, monkeypatch):
+    import os, time
+
+    doc_id = uuid4()
+    pdf = storage / "assets" / f"{doc_id}.pdf"
+    pdf.write_bytes(b"not a pdf at all")
+    assert covers.render_cover(doc_id, None) is None
+    marker = covers._failed_marker(doc_id)
+    assert marker.exists()
+    # Fixed since: a valid PDF is now there. Fresh marker -> still no retry.
+    _pdf(pdf, 612, 792)
+    assert covers.render_cover(doc_id, None) is None
+    old = time.time() - 25 * 3600
+    os.utime(marker, (old, old))
+    out = covers.render_cover(doc_id, None)
+    assert out is not None and out.exists()
+    assert not marker.exists()
