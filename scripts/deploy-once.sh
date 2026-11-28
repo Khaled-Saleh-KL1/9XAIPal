@@ -14,9 +14,9 @@
 # DEPLOY_SCOPE (default: full) says how much of that to do — see
 # scripts/deploy-scope.sh, which computes it from the diff between the
 # running commit and the new one:
-#   full      SPA build + `compose up -d --build` of every service
-#   both      SPA build + rebuild/restart of api and both Celery workers only
-#   backend   rebuild/restart of api and both Celery workers; the SPA is untouched
+#   full      SPA build + build of the api image + start/restart of every service
+#   both      SPA build + rebuild of api, restart of both Celery workers
+#   backend   rebuild of api, restart of both Celery workers; the SPA is untouched
 #   frontend  SPA build only; no container is rebuilt or restarted
 #   none      nothing built, nothing restarted — the files were synced and
 #             the health check confirms the site is still up
@@ -59,6 +59,41 @@ case "$SCOPE" in
   full|both|frontend) build_frontend ;;
 esac
 
+# The worker image (torch + MinerU + ~5 GB of models) is built from exactly
+# these files: the Dockerfile (which pins the base image), and the two files
+# copied before the install. The app code is bind-mounted read-only into the
+# workers (docker-compose.prod.yml), so a code-only deploy needs a worker
+# RESTART, not a rebuild. The hash of the inputs is stored on the image as the
+# label worker.inputs-hash; no state file, so rollbacks (which restore an older
+# tree) compare against the real image.
+WORKER_IMAGE="9xaipal-worker:mineru"
+
+worker_inputs_hash() {
+  (cd "$DEPLOY_DIR/backend" && cat Dockerfile.mineru pyproject.toml uv.lock | sha256sum | cut -d' ' -f1)
+}
+
+compose() {
+  (cd "$DEPLOY_DIR/backend" && WORKER_INPUTS_HASH="$(worker_inputs_hash)" docker compose -f docker-compose.prod.yml "$@")
+}
+
+ensure_worker_image() {
+  local want have
+  want=$(worker_inputs_hash)
+  have=$(docker image inspect -f '{{ index .Config.Labels "worker.inputs-hash" }}' "$WORKER_IMAGE" 2>/dev/null || true)
+  if [ "$want" = "$have" ]; then
+    echo "Worker image inputs unchanged — not rebuilding $WORKER_IMAGE."
+  else
+    echo "Worker image inputs changed (or image missing) — building $WORKER_IMAGE once..."
+    compose build celery_worker
+  fi
+}
+
+# Workers keep their code in memory, so they are always recreated; --no-build
+# because ensure_worker_image already decided whether a build is needed.
+restart_workers() {
+  compose up -d --no-build --force-recreate celery_worker celery_worker_light
+}
+
 # Nothing else trims BuildKit's cache: the daemon's builder.gc policy
 # (/etc/docker/daemon.json, 28 GB cap) was not keeping it bounded in
 # practice, and each rebuild of the ~11 GB MinerU worker image leaves the
@@ -88,17 +123,22 @@ ensure_phoenix() {
 case "$SCOPE" in
   full)
     echo "Building and restarting every container..."
-    (cd "$DEPLOY_DIR/backend" && docker compose -f docker-compose.prod.yml up -d --build --remove-orphans)
+    ensure_worker_image
+    compose up -d --build --remove-orphans api
+    restart_workers
+    compose up -d --no-build --remove-orphans
     ensure_phoenix || echo "::warning::Phoenix setup failed; continuing deploy without updating the trace viewer" >&2
     prune_build_cache || echo "::warning::Build-cache cleanup failed; disk use may keep growing" >&2
     ;;
   both|backend)
-    # Only the three services built from this repo. postgres, redis and
-    # autoheal are pinned images with nothing to rebuild, and `up -d` on
-    # them would still be a no-op — but naming the services keeps the
-    # intent explicit and the output short.
-    echo "Rebuilding and restarting api + celery_worker + celery_worker_light..."
-    (cd "$DEPLOY_DIR/backend" && docker compose -f docker-compose.prod.yml up -d --build api celery_worker celery_worker_light)
+    # Only the services built from this repo. postgres, redis and autoheal
+    # are pinned images with nothing to rebuild. The api is always rebuilt
+    # (its COPY layer is cheap when cached); the workers only when their
+    # inputs changed, otherwise they are just restarted.
+    echo "Rebuilding api, restarting celery_worker + celery_worker_light..."
+    ensure_worker_image
+    compose up -d --build api
+    restart_workers
     ensure_phoenix || echo "::warning::Phoenix setup failed; continuing deploy without updating the trace viewer" >&2
     prune_build_cache || echo "::warning::Build-cache cleanup failed; disk use may keep growing" >&2
     ;;
