@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaperMeta } from '../api';
 import { MotionRoot } from '../motion';
+import { __resetFocus } from '../keyboard/focus';
 
 const mocks = vi.hoisted(() => ({
   listPapers: vi.fn(),
@@ -121,6 +122,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  __resetFocus();
   vi.useRealTimers();
   mocks.reducedMotion = false;
 });
