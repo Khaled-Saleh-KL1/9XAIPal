@@ -580,16 +580,26 @@ services:
   # is still running but hung/not responding. Needs the Docker socket to
   # issue the restarts.
   autoheal:
-    image: willfarrell/autoheal:latest
+    # Pinned to the 1.2.0 release by digest (never a floating tag: this
+    # container holds the Docker socket). Bump both together on purpose.
+    image: willfarrell/autoheal:1.2.0@sha256:31f580ef0279eaced5b38d631b08c474d70d8403c1c2fdd6ddcf2e879d5f3f7c
     container_name: 9xaipal-autoheal
     logging: *default-logging
     environment:
+      # Opt-in: only containers labeled autoheal=true are touched. Never
+      # set this to `all` — the box also runs other apps' containers.
       AUTOHEAL_CONTAINER_LABEL: autoheal
       AUTOHEAL_INTERVAL: 15
       AUTOHEAL_START_PERIOD: 30
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      # :ro is defence in depth only (it does not stop API calls over the
+      # socket); the opt-in label above is what limits what it can restart.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 64M
 
 volumes:
   9xaipal_postgres_data:
