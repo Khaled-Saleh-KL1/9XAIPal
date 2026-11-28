@@ -272,12 +272,15 @@ export function StudyChat({
   }, [scopeName]);
 
   // The box is disabled while an answer is pending, and a disabled field cannot
-  // keep focus: when the answer lands, give it back unless the reader moved on.
+  // keep focus: when the answer lands, give it back, but only if the box had focus
+  // when the question was sent (a phone's closed keyboard must not reopen) and the
+  // reader has not moved on.
   const wasPending = useRef(false);
+  const sentFromBox = useRef(false);
   useEffect(() => {
     const busy = !!pending;
     const active = document.activeElement;
-    if (wasPending.current && !busy && (!active || active === document.body)) {
+    if (wasPending.current && !busy && sentFromBox.current && (!active || active === document.body)) {
       inputRef.current?.focus({ preventScroll: true });
     }
     wasPending.current = busy;
@@ -286,6 +289,7 @@ export function StudyChat({
   const send = () => {
     const q = draft.trim();
     if (!q || pending) return;
+    sentFromBox.current = document.activeElement === inputRef.current;
     onAsk(q);
     setDraft('');
     atBottom.current = true;

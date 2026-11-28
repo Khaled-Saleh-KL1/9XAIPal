@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { StudyPaper } from '../api';
 import { MotionRoot } from '../motion';
@@ -40,6 +40,8 @@ describe('StudyChat focus', () => {
     const { rerender } = render(chat(null));
     const box = screen.getByRole('textbox');
     box.focus();
+    fireEvent.change(box, { target: { value: 'a question' } });
+    fireEvent.keyDown(box, { key: 'Enter' }); // sent from the box
     // A disabled field cannot keep focus; jsdom does not blur it, so do what browsers do.
     box.blur();
     rerender(chat(pendingTurn));
@@ -48,8 +50,23 @@ describe('StudyChat focus', () => {
     expect(box).toHaveFocus();
   });
 
+  it('does not refocus the box when it was not focused at send (phone soft keyboard, clicked Ask)', () => {
+    const { rerender } = render(chat(null));
+    const box = screen.getByRole('textbox');
+    box.blur();
+    fireEvent.change(box, { target: { value: 'a question' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    rerender(chat(pendingTurn));
+    rerender(chat(null));
+    expect(box).not.toHaveFocus();
+  });
+
   it('leaves focus alone when the reader moved elsewhere while waiting', () => {
     const { rerender } = render(chat(null));
+    const box = screen.getByRole('textbox');
+    box.focus();
+    fireEvent.change(box, { target: { value: 'a question' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
     rerender(chat(pendingTurn));
     const other = document.createElement('button');
     document.body.appendChild(other);
