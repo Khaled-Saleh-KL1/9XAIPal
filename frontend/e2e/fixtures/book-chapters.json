@@ -1,0 +1,8 @@
+{
+  "doc_kind": "book", "source": "headings",
+  "chapters": [
+    { "index": 0, "title": "Unit One", "start_sequence": 0, "end_sequence": 0, "chunk_count": 1, "level": 1 },
+    { "index": 1, "title": "Unit Two", "start_sequence": 1, "end_sequence": 1, "chunk_count": 1, "level": 1 },
+    { "index": 2, "title": "Unit Three", "start_sequence": 2, "end_sequence": 2, "chunk_count": 1, "level": 1 }
+  ]
+}

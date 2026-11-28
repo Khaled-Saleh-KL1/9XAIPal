@@ -467,6 +467,10 @@ export function App() {
     requestLibraryRefresh();
     refreshPapers();
     setRoute('library');
+    // The library never unmounts under the overlay, so no route change fires
+    // the usual focus move, and the overlay's own return target (a control in
+    // the closed upload sheet) is gone: without this, focus falls to <body>.
+    requestRouteFocus();
   }, [refreshPapers, requestLibraryRefresh]);
 
   const confirmWritingStyle = useCallback(async (style: ArabicWritingStyle) => {
@@ -1253,7 +1257,10 @@ function UploadKindModal({
                 ref={urlInputRef}
                 value={url}
                 onChange={(e) => { setUrl(e.target.value); setError(null); }}
-                onKeyDown={(e) => { if (e.key === 'Enter') submitUrl(); }}
+                // preventDefault: submitting mounts the processing overlay and focuses its
+                // Cancel button before this Enter's keypress fires, which would then
+                // land on Cancel and abandon the import at once.
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submitUrl(); } }}
                 placeholder={urlCopy.placeholder}
                 className="w-full px-3 py-2.5 rounded-md text-[13px]"
                 style={{

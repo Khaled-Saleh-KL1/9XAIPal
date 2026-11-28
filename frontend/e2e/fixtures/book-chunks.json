@@ -1,0 +1,5 @@
+[
+  { "id": "b-0", "paper_id": "book-1", "sequence_order": 0, "content_markdown": "# Unit One", "structural_type": "heading", "plain_text": "Unit One", "page_start": 1, "page_end": 1, "heading_path": ["Unit One"], "image_url": null },
+  { "id": "b-1", "paper_id": "book-1", "sequence_order": 1, "content_markdown": "# Unit Two", "structural_type": "heading", "plain_text": "Unit Two", "page_start": 10, "page_end": 10, "heading_path": ["Unit Two"], "image_url": null },
+  { "id": "b-2", "paper_id": "book-1", "sequence_order": 2, "content_markdown": "# Unit Three", "structural_type": "heading", "plain_text": "Unit Three", "page_start": 20, "page_end": 20, "heading_path": ["Unit Three"], "image_url": null }
+]

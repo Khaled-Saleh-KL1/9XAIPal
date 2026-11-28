@@ -41,4 +41,17 @@ describe('ProcessingOverlay keyboard', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(layerDepth()).toBe(1);
   });
+
+  it('moves focus to Back to library when the focused Cancel button goes away on completion', () => {
+    const ui = (status: 'extracting' | 'complete') => (
+      <MotionRoot>
+        <ProcessingOverlay file={file} status={status} onClose={() => {}} onCancel={() => {}} />
+      </MotionRoot>
+    );
+    const { rerender } = render(ui('extracting'));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    rerender(ui('complete'));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back to library' })).toHaveFocus();
+  });
 });

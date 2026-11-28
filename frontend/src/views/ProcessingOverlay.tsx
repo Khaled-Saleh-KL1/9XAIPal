@@ -1,7 +1,7 @@
 import { UploadNotice, type BackpressureCode } from './UploadNotice';
 import type { UploadingFile, StepState } from '../types';
 import { IconDoc, IconCheck } from '../components/Icons';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { m, useReducedMotion } from 'motion/react';
 import { stageProgress } from '../lib/progress';
 import type { ArabicWritingStyle } from '../api';
@@ -186,10 +186,18 @@ export function ProcessingOverlay({
   onRetry,
 }: Props) {
   const cardRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
   const trap = useFocusTrap({ active: true, containerRef: cardRef });
   const complete = status === 'complete';
   const failed = status === 'failed';
   const declined = status === 'queue_full';
+  // Cancel disappears once the run ends. If it held focus, the browser drops
+  // focus to <body>, outside the trap, so Tab would leave the overlay.
+  useEffect(() => {
+    if (!(complete || failed || declined)) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) backRef.current?.focus();
+  }, [complete, failed, declined]);
   const reducedMotion = useReducedMotion();
   const allowedActions = allowedActionsInput ?? [];
   const handwrittenUnavailable = errorCode === 'handwritten_arabic_unavailable' || errorCode === 'arabic_gemini_pro_not_configured';
@@ -408,6 +416,7 @@ export function ProcessingOverlay({
               : 'safe to leave, processing continues in the background'}
           </span>
           <button
+            ref={backRef}
             onClick={onClose}
             className="ml-auto text-[12px] px-3 py-1.5 rounded-md"
             style={{
