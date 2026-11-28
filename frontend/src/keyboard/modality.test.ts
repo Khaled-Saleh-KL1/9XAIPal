@@ -25,13 +25,13 @@ describe('installModalityTracker', () => {
   });
 
   it('typing into a field after a click keeps pointer modality', () => {
-    fireEvent.pointerDown(input);
+    fireEvent.pointerDown(input, { pointerType: 'mouse' });
     fireEvent.keyDown(input, { key: 'a' });
     expect(modality()).toBe('pointer');
   });
 
   it('Tab switches to keyboard, also from inside a field', () => {
-    fireEvent.pointerDown(input);
+    fireEvent.pointerDown(input, { pointerType: 'mouse' });
     fireEvent.keyDown(input, { key: 'Tab' });
     expect(modality()).toBe('keyboard');
   });
@@ -39,13 +39,22 @@ describe('installModalityTracker', () => {
   it('Enter on a button switches to keyboard; pointerdown switches back', () => {
     fireEvent.keyDown(button, { key: 'Enter' });
     expect(modality()).toBe('keyboard');
-    fireEvent.pointerDown(button);
+    fireEvent.pointerDown(button, { pointerType: 'mouse' });
     expect(modality()).toBe('pointer');
+  });
+
+  it("ignores the synthetic pointerdown that motion's Pressable fires on Enter/Space", () => {
+    fireEvent.keyDown(button, { key: 'Enter' });
+    // Untrusted, with an empty pointerType: no real pointer produces that.
+    const synthetic = new Event('pointerdown', { bubbles: true });
+    Object.defineProperty(synthetic, 'pointerType', { value: '' });
+    button.dispatchEvent(synthetic);
+    expect(modality()).toBe('keyboard');
   });
 
   it('uninstall removes the listeners', () => {
     uninstall();
-    fireEvent.pointerDown(button);
+    fireEvent.pointerDown(button, { pointerType: 'mouse' });
     expect(modality()).toBeUndefined();
     fireEvent.keyDown(button, { key: 'Enter' });
     expect(modality()).toBeUndefined();

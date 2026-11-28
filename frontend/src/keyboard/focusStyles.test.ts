@@ -82,4 +82,12 @@ describe('global focus ring', () => {
   it('draws the chat-list row ring inside its scroller, which would clip an outer ring', () => {
     expect(css).toMatch(/\.chat-convs-row:focus-visible\s*\{[^}]*outline-offset:\s*-2px/);
   });
+
+  it('draws the book divider ring inside its box, which fills the height of an overflow-hidden screen', () => {
+    expect(css).toMatch(/div\[role="separator"\]:focus-visible\s*\{[^}]*outline-offset:\s*-2px/);
+  });
+
+  it('gives the scrolling header button groups room for the ring, which overflow-x:auto would clip', () => {
+    expect(css).toMatch(/\.hdr-scroll\s*\{[^}]*padding:\s*5px[^}]*margin-block:\s*-5px/);
+  });
 });

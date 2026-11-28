@@ -315,4 +315,173 @@ test.describe('keyboard-only walkthrough', () => {
     expect(await pointerEvents()).toBe(0);
     expect(state.unmocked).toEqual([]);
   });
+  test('part 3: book reader, raw PDF, export, sign out, phone width', async ({ page }) => {
+    state.signedIn = true;
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Your library.' })).toBeVisible();
+
+    // 1. Open the book paper with Enter on its card.
+    await tabTo(page, /Open A Small Book/);
+    await page.keyboard.press('Enter');
+    const divider = page.getByRole('separator', { name: 'Resize chat panel' });
+    await expect(divider).toBeVisible();
+
+    // 2. The divider: ArrowLeft x2 widens the chat by 4 (40 -> 44), End jumps to 75.
+    await tabTo(page, 'Resize chat panel');
+    await waitForFocusSettled(page);
+    await expectFocusVisible(page);
+    await expect(divider).toHaveAttribute('aria-valuenow', '40');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await expect(divider).toHaveAttribute('aria-valuenow', '44');
+    await page.keyboard.press('End');
+    await expect(divider).toHaveAttribute('aria-valuenow', '75');
+    await expectFocusVisible(page);
+
+    // 3. D + ArrowDown reveals the next part.
+    const chunkCount = async () =>
+      Number(/chunk (\d+) \//.exec((await page.locator('text=/chunk \\d+ \\//').first().textContent()) ?? '')?.[1]);
+    const before = await chunkCount();
+    await page.keyboard.down('d');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.up('d');
+    await expect.poll(chunkCount).toBeGreaterThan(before);
+
+    // 4. "Raw file": Enter opens the PDF viewer; PageDown goes to page 2, PageUp back to 1.
+    await tabTo(page, 'Raw file');
+    await expectFocusVisible(page);
+    await page.keyboard.press('Enter');
+    const pageInput = page.locator('header input').first();
+    await expect(pageInput).toBeVisible();
+    await expect(pageInput).toHaveValue(/^\d+$/);
+    await expect(page.locator('.react-pdf__Page canvas')).toBeVisible(); // lazy chunk + document loaded
+    const startPage = Number(await pageInput.inputValue());
+    // Focus the viewer's scroll region (tabIndex 0) by keyboard, never by click.
+    const onViewer = () => page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      return !!el && el.tabIndex === 0 && el.classList.contains('overflow-auto');
+    });
+    for (let i = 0; i < 30 && !(await onViewer()); i++) await page.keyboard.press('Tab');
+    expect(await onViewer()).toBe(true);
+    await expectFocusVisible(page);
+    await page.keyboard.press('PageDown');
+    await expect(pageInput).toHaveValue(String(startPage + 1));
+    await page.keyboard.press('PageUp');
+    await expect(pageInput).toHaveValue(String(startPage));
+
+    // 5. Back to the library, then Export: wizard by keyboard, ends in a download.
+    await tabTo(page, 'Library', { reverse: true });
+    await expectFocusVisible(page);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Your library.' })).toBeVisible();
+    await tabTo(page, /Export$/);
+    await expectFocusVisible(page);
+    await page.keyboard.press('Enter');
+    const wizard = page.getByRole('dialog');
+    await expect(wizard).toBeVisible();
+    await expect(page.getByPlaceholder('Search by title…')).toBeFocused();
+    await expectFocusVisible(page);
+    // Select a paper with Space on its checkbox, then Next.
+    await expect(wizard.locator('.export-row')).toHaveCount(3);
+    await tabTo(page, 'Articles'); // the kind filters come first
+    await press(page, 'Tab'); // "select all"
+    await press(page, 'Tab'); // the first paper's checkbox
+    await expect(wizard.locator('.export-row input:focus')).toHaveCount(1);
+    await page.keyboard.press('Space');
+    await expect(wizard.locator('input[type="checkbox"]:checked')).toHaveCount(1);
+    await tabTo(page, 'Next');
+    await expectFocusVisible(page);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: /^BibTeX/ })).toBeVisible();
+    await tabTo(page, /^BibTeX/);
+    await expectFocusVisible(page);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: /^BibTeX/ })).toHaveAttribute('aria-pressed', 'true');
+    await tabTo(page, 'Export');
+    await expectFocusVisible(page);
+    const download = page.waitForEvent('download');
+    await page.keyboard.press('Enter');
+    await download;
+    await expect(page.getByText(/has been saved to your downloads/)).toBeVisible();
+    await tabTo(page, 'Done');
+    await expectFocusVisible(page);
+    await page.keyboard.press('Enter');
+    await expect(wizard).toHaveCount(0);
+
+    // 6. User menu: Enter on the avatar, About is focused, ArrowDown to Sign out, Enter.
+    await tabTo(page, 'Reader');
+    await expectFocusVisible(page);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await expect.poll(() => activeName(page)).toBe('About 9XAIPal');
+    await expectFocusVisible(page);
+    await press(page, 'ArrowDown');
+    expect(await activeName(page)).toBe('Sign out');
+    await page.keyboard.press('Enter');
+    expect(state.signedIn).toBe(false);
+    await expect(page.locator('[data-screen-region]:focus')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+    await expect(page.locator('main.landing-main')).toBeFocused();
+    // The landing <main> is the whole scrolling page, taller than its scroller, so the helper's
+    // "ring inside every overflow ancestor" test cannot apply: check the ring is drawn instead.
+    expect(await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      return el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none';
+    })).toBe(true);
+
+    // 7. Phone width: each top bar fits (no horizontal overflow) and the Keyboard button,
+    //    icon-only there, is reachable with a visible ring.
+    // The desk bar is the exception: by design (index.css, max-width 640px) it scrolls
+    // sideways instead of fitting, so for it we check that it scrolls rather than clips, and
+    // that Tab brings Keyboard into view with an unclipped ring.
+    const topBarFits = async (selector: string, opts: { scrolls?: boolean } = {}) => {
+      // The BETA badge's tooltip (opened by Tab passing over it) is transient: let it finish fading.
+      await expect(page.locator('.beta-tooltip')).toHaveCount(0);
+      const bar = await page.locator(selector).first().evaluate((h) => ({
+        fits: h.scrollWidth <= h.clientWidth, overflowX: getComputedStyle(h).overflowX,
+      }));
+      if (opts.scrolls) expect(bar.overflowX, selector).toBe('auto');
+      else expect(bar.fits, selector).toBe(true);
+      await tabTo(page, 'Keyboard');
+      await expectFocusVisible(page);
+    };
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('main.landing-main')).toBeVisible();
+    await topBarFits('header.landing-header');
+    await page.setViewportSize({ width: 360, height: 740 });
+    await topBarFits('header.landing-header');
+
+    state.signedIn = true;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Your library.' })).toBeVisible();
+    await topBarFits('header');
+
+    // Book reader (narrow: no divider).
+    await tabTo(page, /Open A Small Book/);
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Unit One').first()).toBeVisible();
+    await topBarFits('header');
+    // PDF viewer, via "Raw file".
+    await tabTo(page, 'Raw file');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.react-pdf__Page canvas')).toBeVisible();
+    await topBarFits('header');
+    await tabTo(page, 'Library', { reverse: true });
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Your library.' })).toBeVisible();
+
+    // Article reader, then the desk.
+    await tabTo(page, /Open A Short Article/);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.reader-scroll')).toBeFocused();
+    await topBarFits('header.reader-bar');
+    await page.locator('.reader-scroll').focus();
+    await page.keyboard.press('p');
+    await expect(page.locator('header.desk-bar')).toBeVisible();
+    await topBarFits('header.desk-bar', { scrolls: true });
+
+    expect(await pointerEvents()).toBe(0);
+    expect(state.unmocked).toEqual([]);
+  });
 });

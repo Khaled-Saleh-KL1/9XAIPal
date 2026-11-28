@@ -555,6 +555,9 @@ body {
    group: without this, flex's default shrink:1 crushes every child down to
    fit instead of letting the group scroll, which is the point. */
 .hdr-scroll > * { flex-shrink: 0; }
+/* overflow-x:auto clips the y axis too, which cut the 4px focus ring off the buttons
+   it holds. Padding gives the ring room; the matching negative margins keep the layout. */
+.hdr-scroll { padding: 5px; margin-block: -5px; margin-right: -5px; }
 
 /* Keep the complete filter toolbar available on narrow phones. The search and
    Done Reading controls stay on the first line; filters and view toggles get
@@ -4487,6 +4490,8 @@ button img,
 }
 .skip-link:focus-visible { transform: none; }
 [data-screen-region]:focus-visible { outline-offset: -2px; }
+/* The book divider is a 6px strip as tall as the screen: an outer ring would be clipped. */
+div[role="separator"]:focus-visible { outline-offset: -2px; }
 
 /* ── Keyboard guide ── */
 .kbd-guide-btn {

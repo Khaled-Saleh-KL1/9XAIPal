@@ -11,7 +11,10 @@ export function installModalityTracker(doc: Document = document): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Tab' || !isTypingTarget(e.target)) root.dataset.modality = 'keyboard';
   };
-  const onPointerDown = () => {
+  const onPointerDown = (e: Event) => {
+    // motion's Pressable fires an untrusted pointerdown (empty pointerType) when Enter or
+    // Space presses a button. It is keyboard input, not a pointer.
+    if (!e.isTrusted && (e as PointerEvent).pointerType === '') return;
     root.dataset.modality = 'pointer';
   };
   doc.addEventListener('keydown', onKeyDown, true);
