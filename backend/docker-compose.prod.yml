@@ -580,9 +580,9 @@ services:
   # is still running but hung/not responding. Needs the Docker socket to
   # issue the restarts.
   autoheal:
-    # Pinned to the 1.2.0 release by digest (never a floating tag: this
-    # container holds the Docker socket). Bump both together on purpose.
-    image: willfarrell/autoheal:1.2.0@sha256:31f580ef0279eaced5b38d631b08c474d70d8403c1c2fdd6ddcf2e879d5f3f7c
+    # Pinned by digest to the build already running (the `latest` built 2026-08-26;
+    # no release tag matches it, and 1.2.0 would be a downgrade). Bump on purpose.
+    image: willfarrell/autoheal@sha256:9f7e586dc0c567c8020070424b991afb09fa6f596b7ba3e30266aa6d0f5c7e12
     container_name: 9xaipal-autoheal
     logging: *default-logging
     environment:
