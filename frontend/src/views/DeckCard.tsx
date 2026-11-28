@@ -290,7 +290,7 @@ export function DeckCard({
             onBlur={commitRename}
             onKeyDown={(e) => {
               if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
-              if (e.key === 'Escape') { setDraftLabel(deck.label ?? ''); setRenaming(false); }
+              if (e.key === 'Escape') { e.preventDefault(); setDraftLabel(deck.label ?? ''); setRenaming(false); }
             }}
           />
         ) : null}

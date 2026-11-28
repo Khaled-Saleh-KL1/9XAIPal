@@ -124,7 +124,7 @@ export function ExportPanel(p: ExportPanelProps) {
                   onChange={(e) => p.onQuery(e.target.value)}
                   placeholder="Search by title…"
                   className="w-full pl-8 pr-3 py-2 rounded-md text-[12.5px]"
-                  style={{ background: 'var(--bg-2)', border: '1px solid var(--border)', color: 'var(--fg)', outline: 'none' }}
+                  style={{ background: 'var(--bg-2)', border: '1px solid var(--border)', color: 'var(--fg)' }}
                 />
               </div>
               <div className="flex items-center gap-1">

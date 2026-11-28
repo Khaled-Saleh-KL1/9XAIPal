@@ -19,6 +19,9 @@ import { pruneDecks, stackDecks, type DragKind } from '../lib/decks';
 import { useAutoGrowTextarea } from '../lib/useAutoGrowTextarea';
 import { useConfirm } from '../components/ConfirmDialog';
 import { IconPlus, IconTrash, IconUndo } from '../components/Icons';
+import { useFocusTrap } from '../motion/useFocusTrap';
+import { neighbourFor } from '../keyboard/focus';
+import { usePickup } from '../keyboard/usePickup';
 
 /**
  * The reader's own notes on a book — as floating icons, not margin cards.
@@ -99,6 +102,8 @@ function firstLine(text: string, max = 60): string {
 export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) {
   const confirm = useConfirm();
   const layerRef = useRef<HTMLDivElement>(null);
+  /** The button that opened the current box (an icon, or the add button), for focus return. */
+  const openerRef = useRef<HTMLElement | null>(null);
   const [notes, setNotes] = useState<PersonalNote[]>([]);
   const [decks, setDecks] = useState<NoteDeck[]>([]);
   const decksRef = useRef<NoteDeck[]>([]);
@@ -229,13 +234,9 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
   const [dragPos, setDragPos] = useState<{ id: string; pos: Pos } | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
 
-  const iconAt = useCallback(
-    (clientX: number, clientY: number, excludeId: string): Icon | null => {
-      const layer = layerRef.current;
-      if (!layer) return null;
-      const r = layer.getBoundingClientRect();
-      const x = clientX - r.left;
-      const y = clientY - r.top;
+  /** The icon whose box contains a point in layer coordinates, other than `excludeId`. */
+  const iconAtLocal = useCallback(
+    (x: number, y: number, excludeId: string): Icon | null => {
       for (const { icon, pos } of laidOut) {
         if (icon.id === excludeId) continue;
         if (x >= pos.x - 6 && x <= pos.x + ICON + 6 && y >= pos.y - 6 && y <= pos.y + ICON + 6) return icon;
@@ -244,6 +245,104 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
     },
     [laidOut],
   );
+
+  const iconAt = useCallback(
+    (clientX: number, clientY: number, excludeId: string): Icon | null => {
+      const layer = layerRef.current;
+      if (!layer) return null;
+      const r = layer.getBoundingClientRect();
+      return iconAtLocal(clientX - r.left, clientY - r.top, excludeId);
+    },
+    [iconAtLocal],
+  );
+
+  /**
+   * Land a dragged icon: stack it onto `target`, or save where it was left.
+   * Returns the id of the icon that now holds it (the stack's, if stacked).
+   */
+  const finishMove = (icon: Icon, pos: Pos, target: Icon | null): string => {
+    if (target) {
+      // Dropped onto another icon: they become one stack. The one that was
+      // sitting still keeps its place; the dragged one joins it.
+      const next = stackDecks(
+        decksRef.current,
+        { id: icon.id, kind: icon.kind },
+        { id: target.id, kind: target.kind },
+        target.side,
+      );
+      let resultId = icon.id;
+      if (next) {
+        // The stack stands where the icon it was dropped on stood: a
+        // freshly made deck has a new id and would otherwise fall back to
+        // the default slot after the next load.
+        const holder = next.find((dk) => dk.members.some((m) => m.id === target.id) || dk.id === target.id);
+        const targetPos = laidOut.find((x) => x.icon.id === target.id)?.pos;
+        if (holder && targetPos && !positions[holder.id]) savePosition(holder.id, targetPos);
+        if (holder) resultId = holder.id;
+        void commitDecks(next);
+        setOpenId(null);
+      }
+      setDragPos(null);
+      return resultId;
+    }
+    savePosition(icon.id, pos);
+    setSide(icon, pos.x + ICON / 2 < size.w / 2 ? 'left' : 'right');
+    setDragPos(null);
+    return icon.id;
+  };
+
+  // ── Moving an icon by keyboard ────────────────────────────────────────
+  const focusedIconRef = useRef<Icon | null>(null);
+  const kbRef = useRef<{ icon: Icon; pos: Pos; target: Icon | null } | null>(null);
+  /** After a stacking drop, the id of the icon that should get focus once it renders. */
+  const refocusIdRef = useRef<string | null>(null);
+
+  const pickup = usePickup({
+    onPickUp: () => {
+      const icon = focusedIconRef.current;
+      const at = icon ? laidOut.find((x) => x.icon.id === icon.id) : null;
+      if (!icon || !at) return;
+      kbRef.current = { icon, pos: at.pos, target: null };
+      setDragPos({ id: icon.id, pos: at.pos });
+    },
+    onMove: (dir, big) => {
+      const k = kbRef.current;
+      if (!k) return;
+      const step = big ? 40 : 8;
+      const dx = dir === 'left' ? -step : dir === 'right' ? step : 0;
+      const dy = dir === 'up' ? -step : dir === 'down' ? step : 0;
+      const maxX = Math.max(8, size.w - ICON - 8);
+      const maxY = Math.max(8, size.h - ICON - 8);
+      k.pos = { x: Math.min(Math.max(k.pos.x + dx, 8), maxX), y: Math.min(Math.max(k.pos.y + dy, 8), maxY) };
+      k.target = iconAtLocal(k.pos.x + ICON / 2, k.pos.y + ICON / 2, k.icon.id);
+      setDragPos({ id: k.icon.id, pos: k.pos });
+      setDropTarget(k.target?.id ?? null);
+    },
+    onDrop: () => {
+      const k = kbRef.current;
+      kbRef.current = null;
+      setDropTarget(null);
+      if (!k) return;
+      const id = finishMove(k.icon, k.pos, k.target);
+      if (id !== k.icon.id) refocusIdRef.current = id;
+    },
+    onCancel: () => {
+      kbRef.current = null;
+      setDragPos(null);
+      setDropTarget(null);
+    },
+  });
+
+  // A stacking drop replaces the dragged icon: move focus to the stack that now holds it.
+  useEffect(() => {
+    const id = refocusIdRef.current;
+    if (!id) return;
+    const el = layerRef.current?.querySelector<HTMLElement>(`[data-icon-id="${CSS.escape(id)}"]`);
+    if (el) {
+      el.focus({ preventScroll: true });
+      refocusIdRef.current = null;
+    }
+  }, [laidOut]);
 
   const onIconPointerDown = (icon: Icon, pos: Pos) => (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
@@ -282,32 +381,8 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
       return;
     }
     const target = iconAt(e.clientX, e.clientY, d.id);
-    if (target) {
-      // Dropped onto another icon: they become one stack. The one that was
-      // sitting still keeps its place; the dragged one joins it.
-      const next = stackDecks(
-        decksRef.current,
-        { id: d.id, kind: d.kind },
-        { id: target.id, kind: target.kind },
-        target.side,
-      );
-      if (next) {
-        // The stack stands where the icon it was dropped on stood: a
-        // freshly made deck has a new id and would otherwise fall back to
-        // the default slot after the next load.
-        const holder = next.find((dk) => dk.members.some((m) => m.id === target.id) || dk.id === target.id);
-        const targetPos = laidOut.find((x) => x.icon.id === target.id)?.pos;
-        if (holder && targetPos && !positions[holder.id]) savePosition(holder.id, targetPos);
-        void commitDecks(next);
-        setOpenId(null);
-      }
-      setDragPos(null);
-      return;
-    }
     const pos = dragPos?.id === d.id ? dragPos.pos : { x: d.originX, y: d.originY };
-    savePosition(icon.id, pos);
-    setSide(icon, pos.x + ICON / 2 < size.w / 2 ? 'left' : 'right');
-    setDragPos(null);
+    finishMove(icon, pos, target);
   };
 
   // ── Note actions ──────────────────────────────────────────────────────
@@ -356,11 +431,16 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
         tone: 'danger',
       });
       if (!ok) return;
+      // Where focus goes once this note's icon is gone: the next icon, else the add button.
+      const iconEl = openerRef.current;
+      const next = iconEl ? neighbourFor(iconEl, '.bnotes-icon') : null;
       const previousNotes = notes;
       const previousDecks = decksRef.current;
       const remaining = notes.filter((n) => n.id !== note.id);
       setNotes(remaining);
       setDecks(reconcileDecks(previousDecks, new Set(), new Set(remaining.map((n) => n.id))));
+      // The closing box's trap returns focus to openerRef, so point it at the target.
+      openerRef.current = next ?? layerRef.current?.querySelector<HTMLElement>('.bnotes-add') ?? null;
       setOpenId(null);
       try {
         await deletePersonalNote(paperId, note.id);
@@ -396,16 +476,6 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
     [commitDecks],
   );
 
-  // Escape minimises whatever is open.
-  useEffect(() => {
-    if (!openId && !composing) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setOpenId(null); setComposing(false); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [openId, composing]);
-
   const open = openId ? laidOut.find((x) => x.icon.id === openId) ?? null : null;
   const openDeck = open?.icon.kind === 'deck' ? decks.find((d) => d.id === open.icon.id) ?? null : null;
 
@@ -413,6 +483,7 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
     <div ref={layerRef} className="bnotes-layer" aria-label="Your notes on this book">
       <button
         type="button"
+        ref={(el) => { if (composing && el) openerRef.current = el; }}
         className={`bnotes-add${composing ? ' is-on' : ''}`}
         onClick={() => { setOpenId(null); setComposing((v) => !v); }}
         title="Write a note at the passage you are reading (it minimises to an icon you can move)"
@@ -427,7 +498,9 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
         return (
           <button
             key={icon.id}
+            data-icon-id={icon.id}
             type="button"
+            ref={(el) => { if (openId === icon.id && el) openerRef.current = el; }}
             className={`bnotes-icon${icon.kind === 'deck' ? ' is-deck' : ''}${openId === icon.id ? ' is-open' : ''}${dropTarget === icon.id ? ' is-target' : ''}${dragPos?.id === icon.id ? ' is-dragging' : ''}`}
             style={{ left: shown.x, top: shown.y }}
             title={icon.face ? `${icon.count > 1 ? `${icon.count} notes · ` : ''}${firstLine(icon.face.body)}` : 'Note'}
@@ -435,7 +508,17 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
             onPointerDown={onIconPointerDown(icon, pos)}
             onPointerMove={onIconPointerMove}
             onPointerUp={onIconPointerUp(icon)}
+            onKeyDown={(e) => { focusedIconRef.current = icon; pickup.onKeyDown(e); }}
+            onBlur={pickup.onBlur}
             onPointerCancel={() => { dragRef.current = null; setDragPos(null); setDropTarget(null); }}
+            onClick={(e) => {
+              // Keyboard activation (Enter/Space) only: a real pointer click is
+              // handled in onIconPointerUp and must not toggle a second time.
+              if (e.detail === 0 && !pickup.active) {
+                setComposing(false);
+                setOpenId((cur) => (cur === icon.id ? null : icon.id));
+              }
+            }}
           >
             <span className="bnotes-glyph" aria-hidden="true" />
             {icon.count > 1 && <span className="bnotes-badge">{icon.count}</span>}
@@ -454,6 +537,7 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
           onClose={() => setComposing(false)}
           style={{ left: 12, top: ADD_BTN_HEIGHT + 16 }}
           layerSize={size}
+          openerRef={openerRef}
         />
       )}
 
@@ -473,6 +557,7 @@ export function BookNotes({ paperId, currentSeq, currentQuote, onJump }: Props) 
           onTakeOut={openDeck ? () => takeOut(openDeck, open.icon.face!.id) : undefined}
           style={anchorBox(open.pos, size)}
           layerSize={size}
+          openerRef={openerRef}
         />
       )}
 
@@ -497,7 +582,7 @@ function anchorBox(pos: Pos, size: { w: number; h: number }): React.CSSPropertie
 }
 
 function NoteBox({
-  title, subtitle, initial, placeholder, onSave, onClose, onJump, onDelete, onPrev, onNext, onTakeOut, style, layerSize,
+  title, subtitle, initial, placeholder, onSave, onClose, onJump, onDelete, onPrev, onNext, onTakeOut, style, layerSize, openerRef,
 }: {
   title: string;
   subtitle: string | null;
@@ -512,9 +597,18 @@ function NoteBox({
   onTakeOut?: () => void;
   style: React.CSSProperties;
   layerSize: { w: number; h: number };
+  openerRef: React.RefObject<HTMLElement | null>;
 }) {
   const [body, setBody] = useState(initial);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const trapKeyDown = useFocusTrap({
+    active: true,
+    containerRef: boxRef,
+    initialFocusRef: ref,
+    returnFocusRef: openerRef,
+    onEscape: onClose,
+  });
   useAutoGrowTextarea(ref, body, Math.max(120, Math.min(360, layerSize.h - 180)));
   const isNew = onDelete === undefined;
 
@@ -523,7 +617,7 @@ function NoteBox({
   const commit = () => { onSave(body); };
 
   return (
-    <div className="bnotes-box" style={{ ...style, width: Math.min(BOX_W, Math.max(200, layerSize.w - 24)) }} role="dialog" aria-label={title}>
+    <div ref={boxRef} onKeyDown={trapKeyDown} className="bnotes-box" style={{ ...style, width: Math.min(BOX_W, Math.max(200, layerSize.w - 24)) }} role="dialog" aria-label={title}>
       <header className="bnotes-box-head">
         {onPrev && <button type="button" onClick={onPrev} title="Previous note in this stack" aria-label="Previous note">‹</button>}
         <span className="bnotes-box-title">{title}</span>

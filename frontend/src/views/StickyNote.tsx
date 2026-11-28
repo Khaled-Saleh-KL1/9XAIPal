@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { m, useReducedMotion } from 'motion/react';
+import { animate, m, useMotionValue, useReducedMotion } from 'motion/react';
 import ReactMarkdown from 'react-markdown';
 import { MARKDOWN_REMARK, MARKDOWN_REHYPE , MARKDOWN_COMPONENTS } from '../lib/markdown';
 import type { Sticky, StickyColor } from '../api';
+import { usePickup } from '../keyboard/usePickup';
+import { focusMain, neighbourFor } from '../keyboard/focus';
 import { playful, reducedMotionFade, usePauseWhenHidden, useTilt } from '../motion';
 
 /**
@@ -87,6 +89,9 @@ export function StickyNote({
   const tiltMotion = useTilt(6);
   const inView = usePauseWhenHidden(tiltMotion.ref);
   const reducedMotion = useReducedMotion();
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  const [lifted, setLifted] = useState(false);
   const actualEntrance = entrance ?? (note.body === '' && note.origin === 'user' ? 'pop' : 'none');
   const sway = !reducedMotion && !editing && inView;
 
@@ -135,6 +140,29 @@ export function StickyNote({
     return () => ro.disconnect();
   }, [pinned, measure]);
 
+  const settle = () => {
+    const spring = { type: 'spring' as const, stiffness: 500, damping: 15 };
+    animate(x, 0, spring);
+    animate(y, 0, spring);
+    setLifted(false);
+  };
+  // Mirrors the mouse drag: the note springs back and nothing is saved.
+  const pickup = usePickup({
+    onPickUp: () => setLifted(true),
+    onMove: (dir, big) => {
+      const step = big ? 40 : 10;
+      if (dir === 'left') x.set(x.get() - step);
+      else if (dir === 'right') x.set(x.get() + step);
+      else if (dir === 'up') y.set(y.get() - step);
+      else y.set(y.get() + step);
+    },
+    onDrop: settle,
+    onCancel: settle,
+  });
+  const liftEnabled = !editing && !reducedMotion;
+
+  const focusBodySoon = () => requestAnimationFrame(() => bodyRef.current?.focus());
+
   const commit = () => {
     setEditing(false);
     if (draft !== note.body) onSave({ body: draft });
@@ -157,6 +185,24 @@ export function StickyNote({
       clickWasDrag.current = false;
       clickResetTimer.current = null;
     }, 0);
+  };
+
+  const onBodyKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (liftEnabled && e.target === e.currentTarget) {
+      pickup.onKeyDown(e);
+      if (e.defaultPrevented) return;
+    }
+    if (pickup.active) return;
+    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      openEditor();
+    }
+  };
+
+  const confirmDelete = () => {
+    const next = tiltMotion.ref.current ? neighbourFor(tiltMotion.ref.current, '.sticky-body') : null;
+    onDelete();
+    requestAnimationFrame(() => (next?.isConnected ? next.focus() : focusMain()));
   };
 
   const openEditor = () => {
@@ -212,7 +258,7 @@ export function StickyNote({
         : undefined}
       onPointerMove={pinned && !editing ? tiltMotion.onPointerMove : undefined}
       onPointerLeave={pinned && !editing ? tiltMotion.onPointerLeave : undefined}
-      style={!reducedMotion && pinned && !editing ? tiltMotion.style : undefined}
+      style={{ x, y, ...(!reducedMotion && pinned && !editing ? tiltMotion.style : {}) }}
     >
       <article
         className={[
@@ -221,6 +267,7 @@ export function StickyNote({
           note.pinned ? 'is-pinned' : '',
           note.origin === 'assistant' ? 'is-ai' : '',
           pinned ? 'is-tacked' : '',
+          lifted ? 'is-lifted' : '',
         ].filter(Boolean).join(' ')}
         style={pinned && !reducedMotion ? { transform: `rotate(${tilt}deg)` } : undefined}
       >
@@ -256,7 +303,7 @@ export function StickyNote({
         <button
           type="button"
           className={`sticky-drop${armed ? ' is-armed' : ''}`}
-          onClick={() => (armed ? onDelete() : setArmed(true))}
+          onClick={() => (armed ? confirmDelete() : setArmed(true))}
           title={armed ? 'Click again to delete' : 'Delete this note'}
           aria-label={armed ? 'Confirm delete' : 'Delete this note'}
         >
@@ -278,17 +325,27 @@ export function StickyNote({
             // A sticky is a scrap you jot in several lines; sending on Enter
             // would truncate half of them.
             if (e.key === 'Escape') {
+              // The field wins: an enclosing drawer must not also close.
+              e.preventDefault();
               setDraft(note.body);
               setEditing(false);
+              focusBodySoon();
             }
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) commit();
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              commit();
+              focusBodySoon();
+            }
           }}
         />
       ) : (
         <div
           ref={bodyRef}
           className={`sticky-body md-body${clipped ? ' is-clipped' : ''}`}
+          role="button"
+          tabIndex={0}
           onClick={openEditor}
+          onKeyDown={onBodyKeyDown}
+          onBlur={pickup.onBlur}
           title={clipped ? 'Click to read and edit the rest' : 'Click to edit'}
         >
           {note.body ? (

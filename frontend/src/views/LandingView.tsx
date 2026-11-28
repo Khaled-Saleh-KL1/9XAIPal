@@ -9,6 +9,8 @@ import { Journey } from './landing/Journey';
 import { BuiltBy } from './landing/BuiltBy';
 import { Footer } from './landing/Footer';
 import './landing/landing.css';
+import { useScreenRegion } from '../keyboard/hooks';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 export type LandingViewProps = {
   signedIn: boolean;
@@ -20,6 +22,8 @@ export function LandingView({ signedIn, onRequestAuth, onOpenLibrary }: LandingV
   const [persona, setPersona] = useState<Persona>('student');
   const [compact, setCompact] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  useScreenRegion('landing', mainRef);
   const reducedMotion = useReducedMotion();
   const { scrollY } = useScroll({ container: pageRef });
   useMotionValueEvent(scrollY, 'change', (value) => setCompact(value > 24));
@@ -45,6 +49,7 @@ export function LandingView({ signedIn, onRequestAuth, onOpenLibrary }: LandingV
             <Pressable className="landing-nav-link" onClick={() => scrollTo('built-by')}>{BUILT_BY_TITLE}</Pressable>
           </nav>
           <div className="landing-top-actions">
+            <KeyboardButton />
             <Pressable as="a" className="landing-github-link" href={LINKS.repo} target="_blank" rel="noopener noreferrer">{NAVIGATION.github}</Pressable>
             {signedIn ? (
               <Pressable className="landing-library-button" onClick={onOpenLibrary}>{NAVIGATION.openLibrary}</Pressable>
@@ -55,7 +60,7 @@ export function LandingView({ signedIn, onRequestAuth, onOpenLibrary }: LandingV
         </div>
       </header>
 
-      <main className="landing-main">
+      <main className="landing-main" ref={mainRef} tabIndex={-1}>
         <Hero
           signedIn={signedIn}
           onRequestAuth={requestAuth}

@@ -42,6 +42,7 @@ describe('AuthForm', () => {
     expect(displayName.parentElement?.style.height).toBe('');
     expect(displayName.parentElement?.style.overflow).toBe('');
     expect(firstFieldRef.current).toBe(screen.getByPlaceholderText('Email'));
+    expect(screen.getByRole('button', { name: 'Keyboard' })).toBeInTheDocument();
   });
 
   it('logs in with the typed credentials', async () => {

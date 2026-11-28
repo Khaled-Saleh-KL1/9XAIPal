@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import { resolveReferenceStream, addReferenceToLibrary, getPaperProgress, type ReferenceEntry, type ResolveQueueState, findReferenceOnWeb } from '../api';
 import type { ReferenceIndex } from '../lib/references';
+import { useLayer } from '../keyboard/hooks';
 import { Pressable, gentle, reducedMotionFade } from '../motion';
 
 interface RowState {
@@ -53,6 +54,7 @@ export function BibCitationRef({
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const reducedMotion = useReducedMotion();
   // Seeded once from refIndex at mount. Safe: a BibCitationRef only ever
   // exists because remarkCitationRefs already required every number in
@@ -72,18 +74,13 @@ export function BibCitationRef({
     const onPointerDown = (event: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || document.querySelector('.lightbox-backdrop')) return;
-      event.stopPropagation();
-      setOpen(false);
-    };
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
+    return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [open]);
+  useLayer(open, () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  });
 
   const patchRow = (n: number, patch: Partial<RowState>) =>
     setRows((prev) => {
@@ -165,8 +162,17 @@ export function BibCitationRef({
   };
 
   return (
-    <span className="cite-wrap" ref={wrapRef}>
+    <span
+      className="cite-wrap"
+      ref={wrapRef}
+      onBlur={(e) => {
+        const next = e.relatedTarget as Element | null;
+        // The lightbox opened from an image in the popover takes focus; the popover stays open under it.
+        if (next && !wrapRef.current?.contains(next) && !next.closest('.lightbox-backdrop')) setOpen(false);
+      }}
+    >
       <Pressable
+        ref={triggerRef}
         as="button"
         type="button"
         intensity="citation"

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { GroundingReport, PaperMeta } from '../api';
@@ -18,6 +18,7 @@ function renderMarginalia(onClose = vi.fn()) {
     return (
       <>
         <button ref={openerRef} type="button" onClick={() => setOpen(true)}>Open notes</button>
+        <input aria-label="elsewhere" />
         <MarginaliaPanel
           open={open}
           tab="contents"
@@ -38,6 +39,21 @@ function renderMarginalia(onClose = vi.fn()) {
   const view = render(<MotionRoot><Harness /></MotionRoot>);
   return { ...view, onClose };
 }
+
+describe('MarginaliaPanel focus on close', () => {
+  it('does not pull focus back to the opener after the user moved it elsewhere during the exit', async () => {
+    const user = userEvent.setup();
+    renderMarginalia();
+    await user.click(screen.getByRole('button', { name: 'Open notes' }));
+    await waitFor(() => expect(document.querySelector('.marg-panel')).not.toBeNull());
+    await user.keyboard('{Escape}');
+    const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' });
+    elsewhere.focus();
+    await waitFor(() => expect(document.querySelector('.marg-panel')).toBeNull());
+    await act(async () => {});
+    expect(elsewhere).toHaveFocus();
+  });
+});
 
 const paper = (id: string, title: string): PaperMeta => ({
   id,
@@ -86,6 +102,17 @@ describe('reader panels and pickers motion', () => {
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('i closes the contents panel when focus is on a panel button', async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderMarginalia();
+    await user.click(screen.getByRole('button', { name: 'Open notes' }));
+    const dialog = screen.getByRole('dialog', { name: 'Contents, bookmarks and notes' });
+    within(dialog).getByRole('button', { name: 'Introduction' }).focus();
+    await user.keyboard('i');
+    expect(onClose).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Contents, bookmarks and notes' })).toBeNull());
   });
 
   it('leaves Marginalia open when Escape closes a lightbox above it', async () => {

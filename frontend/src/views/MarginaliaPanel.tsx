@@ -4,7 +4,9 @@ import { formatRelativeTime } from '../lib/time';
 import type { NoteGroup } from './NoteCard';
 import type { NoteDeck, PersonalBookmark, PersonalNote } from '../lib/personalNotes';
 import type { OutlineEntry } from '../api';
-import { useFocusTrap } from '../motion/useFocusTrap';
+import { focusAfterRemoval } from '../keyboard/focus';
+import { useShortcut } from '../keyboard/hooks';
+import { restoreFocus, useFocusTrap } from '../motion/useFocusTrap';
 import { calm, gentle, reducedMotionFade } from '../motion/springs';
 
 /**
@@ -130,6 +132,8 @@ export function MarginaliaPanel({
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
+  // The panel is gone by onExitComplete, so remember it while it is open.
+  const closingPanel = useRef<HTMLElement | null>(null);
   const reducedMotion = useReducedMotion();
   const handlePanelKeyDown = useFocusTrap({
     active: open,
@@ -137,23 +141,18 @@ export function MarginaliaPanel({
     initialFocusRef: searchRef,
     returnFocusRef,
     onEscape: onClose,
-    shouldHandleEscape: () => !document.querySelector('.lightbox-backdrop'),
     lockScroll: true,
+    layerScope: 'marginalia',
   });
+  useShortcut('marginalia.close', onClose, open);
+  useEffect(() => {
+    if (open) closingPanel.current = panelRef.current;
+  }, [open]);
 
   useEffect(() => {
     if (open) searchRef.current?.focus({ preventScroll: true });
     else setQuery('');
   }, [open, tab]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.lightbox-backdrop')) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
 
   const shownOutline = useMemo(
     () => outline.filter((e) => matches(query, e.text)),
@@ -183,7 +182,7 @@ export function MarginaliaPanel({
   };
 
   return (
-    <AnimatePresence onExitComplete={() => returnFocusRef?.current?.focus()}>
+    <AnimatePresence onExitComplete={() => restoreFocus(returnFocusRef?.current, closingPanel.current)}>
       {open && (
       <m.div
         key="marginalia-scrim"
@@ -318,7 +317,14 @@ export function MarginaliaPanel({
                   <button
                     type="button"
                     className="marg-row-drop"
-                    onClick={() => onRemoveBookmark(b.id)}
+                    onClick={(e) => {
+                      const restore = focusAfterRemoval(
+                        e.currentTarget, '.marg-row.is-bookmark',
+                        () => panelRef.current?.querySelector<HTMLElement>('.marg-close')?.focus(),
+                      );
+                      onRemoveBookmark(b.id);
+                      restore();
+                    }}
                     title="Remove this bookmark"
                     aria-label="Remove this bookmark"
                   >

@@ -4,7 +4,10 @@ import { getRawFileUrl } from '../api';
 import { IconBack } from '../components/Icons';
 import { UserMenuInline } from '../components/UserMenu';
 import { displayTitle } from '../lib/titles';
+import { useScreenRegion } from '../keyboard/hooks';
 import { readRawFrameAnchor, scrollRawFrameToAnchor } from '../lib/rawFrameSync';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
+import { handleKeydown } from '../keyboard/registry';
 
 interface Props {
   paper: PaperMeta;
@@ -14,6 +17,24 @@ interface Props {
   onReadStructured: (paper: PaperMeta, anchor: string) => void;
   /** Passages from the structured reader to open at, nearest first. */
   anchors?: string[] | null;
+}
+
+/**
+ * The frame's document is separate, so key events inside it never reach the
+ * app's window listener. Forward just the two keys that must work anywhere:
+ * ? (guide) and Escape (close the top layer). Each load is a new document,
+ * so listeners never duplicate.
+ */
+function attachFrameKeys(frame: HTMLIFrameElement | null): void {
+  let doc: Document | null | undefined;
+  try {
+    doc = frame?.contentDocument;
+  } catch {
+    return;
+  }
+  doc?.addEventListener('keydown', (e) => {
+    if (e.key === '?' || e.key === 'Escape') handleKeydown(e);
+  });
 }
 
 /**
@@ -34,6 +55,7 @@ interface Props {
 export function RawArticleViewer({ paper, onBack, onReadStructured, anchors }: Props) {
   const rawUrl = getRawFileUrl(paper.id);
   const frameRef = useRef<HTMLIFrameElement>(null);
+  useScreenRegion('raw', frameRef);
 
   // On load rather than on mount: the document has to exist before there is
   // anything to scroll. Images inside it can still be loading, which moves
@@ -102,6 +124,7 @@ export function RawArticleViewer({ paper, onBack, onReadStructured, anchors }: P
           >
             <span className="text-[11px]">☐</span> Read structured
           </button>
+          <KeyboardButton />
           <span className="mx-1 h-4 w-px" style={{ background: 'var(--border)' }} />
           <UserMenuInline />
         </div>
@@ -111,6 +134,7 @@ export function RawArticleViewer({ paper, onBack, onReadStructured, anchors }: P
         <iframe
           ref={frameRef}
           src={rawUrl}
+          onLoad={() => attachFrameKeys(frameRef.current)}
           title={`Raw snapshot: ${displayTitle(paper)}`}
           className="w-full h-full border-0"
           // No sandbox JS/plugins to grant — the backend already strips
