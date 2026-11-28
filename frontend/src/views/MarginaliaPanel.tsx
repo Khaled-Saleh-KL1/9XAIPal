@@ -6,7 +6,7 @@ import type { NoteDeck, PersonalBookmark, PersonalNote } from '../lib/personalNo
 import type { OutlineEntry } from '../api';
 import { focusAfterRemoval } from '../keyboard/focus';
 import { useShortcut } from '../keyboard/hooks';
-import { useFocusTrap } from '../motion/useFocusTrap';
+import { restoreFocus, useFocusTrap } from '../motion/useFocusTrap';
 import { calm, gentle, reducedMotionFade } from '../motion/springs';
 
 /**
@@ -132,6 +132,8 @@ export function MarginaliaPanel({
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
+  // The panel is gone by onExitComplete, so remember it while it is open.
+  const closingPanel = useRef<HTMLElement | null>(null);
   const reducedMotion = useReducedMotion();
   const handlePanelKeyDown = useFocusTrap({
     active: open,
@@ -143,6 +145,9 @@ export function MarginaliaPanel({
     layerScope: 'marginalia',
   });
   useShortcut('marginalia.close', onClose, open);
+  useEffect(() => {
+    if (open) closingPanel.current = panelRef.current;
+  }, [open]);
 
   useEffect(() => {
     if (open) searchRef.current?.focus({ preventScroll: true });
@@ -177,7 +182,7 @@ export function MarginaliaPanel({
   };
 
   return (
-    <AnimatePresence onExitComplete={() => returnFocusRef?.current?.focus()}>
+    <AnimatePresence onExitComplete={() => restoreFocus(returnFocusRef?.current, closingPanel.current)}>
       {open && (
       <m.div
         key="marginalia-scrim"

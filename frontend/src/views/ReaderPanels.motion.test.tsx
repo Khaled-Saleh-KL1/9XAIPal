@@ -18,6 +18,7 @@ function renderMarginalia(onClose = vi.fn()) {
     return (
       <>
         <button ref={openerRef} type="button" onClick={() => setOpen(true)}>Open notes</button>
+        <input aria-label="elsewhere" />
         <MarginaliaPanel
           open={open}
           tab="contents"
@@ -38,6 +39,21 @@ function renderMarginalia(onClose = vi.fn()) {
   const view = render(<MotionRoot><Harness /></MotionRoot>);
   return { ...view, onClose };
 }
+
+describe('MarginaliaPanel focus on close', () => {
+  it('does not pull focus back to the opener after the user moved it elsewhere during the exit', async () => {
+    const user = userEvent.setup();
+    renderMarginalia();
+    await user.click(screen.getByRole('button', { name: 'Open notes' }));
+    await waitFor(() => expect(document.querySelector('.marg-panel')).not.toBeNull());
+    await user.keyboard('{Escape}');
+    const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' });
+    elsewhere.focus();
+    await waitFor(() => expect(document.querySelector('.marg-panel')).toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(elsewhere).toHaveFocus();
+  });
+});
 
 const paper = (id: string, title: string): PaperMeta => ({
   id,

@@ -10,6 +10,7 @@ function RawFilesHarness() {
   return (
     <MotionRoot>
       <button onClick={() => setOpen(true)}>Open raw files</button>
+      <input aria-label="elsewhere" />
       <RawFilesPanel papers={[]} open={open} onClose={() => setOpen(false)} onOpenPdf={() => {}} />
     </MotionRoot>
   );
@@ -31,5 +32,19 @@ describe('RawFilesPanel modal behavior', () => {
     await user.keyboard('{Escape}');
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await vi.waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('does not pull focus back to the opener after the user moved it elsewhere during the exit', async () => {
+    const user = userEvent.setup();
+    render(<RawFilesHarness />);
+    const opener = screen.getByRole('button', { name: 'Open raw files' });
+    await user.click(opener);
+    await screen.findByRole('dialog', { name: 'Raw Files' });
+    await user.keyboard('{Escape}');
+    const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' });
+    elsewhere.focus();
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(elsewhere).toHaveFocus();
   });
 });

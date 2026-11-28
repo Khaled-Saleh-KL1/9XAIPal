@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
-import { useFocusTrap } from '../motion/useFocusTrap';
+import { restoreFocus, useFocusTrap } from '../motion/useFocusTrap';
 import { Pressable, calm, playful, reducedMotionFade } from '../motion';
 
 /**
@@ -54,12 +54,18 @@ export function ImageLightbox() {
   const backdropRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLImageElement | null>(null);
+  // The backdrop is gone by onExitComplete, so remember it while it is open.
+  const closingBackdrop = useRef<HTMLDivElement | null>(null);
   const handleKeyDown = useFocusTrap({
     active: !!image,
     containerRef: backdropRef,
     initialFocusRef: closeRef,
     onEscape: close,
   });
+
+  useEffect(() => {
+    if (image) closingBackdrop.current = backdropRef.current;
+  }, [image]);
 
   useEffect(() => {
     const open = (img: HTMLImageElement) => {
@@ -126,7 +132,7 @@ export function ImageLightbox() {
   return (
     // React restores focus to the exiting close button during the commit, so
     // hand focus back to the image once the exit has finished (as Sheet does).
-    <AnimatePresence onExitComplete={() => openerRef.current?.focus()}>
+    <AnimatePresence onExitComplete={() => restoreFocus(openerRef.current, closingBackdrop.current)}>
       {image && (
     <m.div
       key={image.src}

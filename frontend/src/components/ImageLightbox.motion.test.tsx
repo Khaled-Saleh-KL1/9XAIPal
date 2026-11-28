@@ -97,4 +97,35 @@ describe('ImageLightbox motion', () => {
     expect(small).not.toHaveAttribute('tabindex');
     expect(excluded).not.toHaveAttribute('tabindex');
   });
+
+  it('returns focus to the image once on close and never yanks it back after the user moved on', async () => {
+    const user = userEvent.setup();
+    renderPage(<input aria-label="elsewhere" />);
+    const image = screen.getByTestId('big');
+    setWidth(image, 120);
+    fireEvent.load(image);
+    image.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' });
+    elsewhere.focus();
+    await waitFor(() => expect(document.querySelector('.lightbox-backdrop')).toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it('closing with Escape returns focus to the image', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const image = screen.getByTestId('big');
+    setWidth(image, 120);
+    fireEvent.load(image);
+    image.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(document.querySelector('.lightbox-backdrop')).toBeNull());
+    expect(image).toHaveFocus();
+  });
 });
