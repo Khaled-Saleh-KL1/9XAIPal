@@ -458,8 +458,9 @@ test.describe('keyboard-only walkthrough', () => {
     await expect(wizard.locator('.export-row')).toHaveCount(3);
     await tabTo(page, 'Articles'); // the kind filters come first
     await press(page, 'Tab'); // "select all"
+    await expect(wizard.locator('.export-list-head input')).toBeFocused(); // checkboxes have no accessible text for tabTo
     await press(page, 'Tab'); // the first paper's checkbox
-    await expect(wizard.locator('.export-row input:focus')).toHaveCount(1);
+    await expect(wizard.locator('.export-row').first().locator('input')).toBeFocused();
     await page.keyboard.press('Space');
     await expect(wizard.locator('input[type="checkbox"]:checked')).toHaveCount(1);
     await tabTo(page, 'Next');

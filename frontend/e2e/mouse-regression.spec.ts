@@ -44,7 +44,7 @@ test.describe('mouse regression', () => {
     await page.getByRole('button', { name: 'Reader' }).click();
     await expect(page.getByRole('menuitem', { name: 'About 9XAIPal' })).toBeFocused();
     expect(await ringShown(page)).toBe(false);
-    await page.mouse.click(5, 400); // click away to close it
+    await page.getByRole('heading', { name: 'Your library.' }).click(); // click away on inert text to close it
     await expect(page.getByRole('menu')).toHaveCount(0);
 
     // A paper card: the reader's main region takes focus programmatically, with no ring.
@@ -101,14 +101,22 @@ test.describe('mouse regression', () => {
     await page.getByRole('button', { name: /Open A Small Book/ }).click();
     const divider = page.getByRole('separator', { name: 'Resize chat panel' });
     await expect(divider).toHaveAttribute('aria-valuenow', '40');
-    // The reader slides in: take the divider's box only once it has stopped moving.
-    let d = (await divider.boundingBox())!;
-    await expect.poll(async () => {
-      const next = (await divider.boundingBox())!;
-      const same = next.x === d.x && next.y === d.y;
-      d = next;
-      return same;
-    }).toBe(true);
+    // The reader slides in and the layout keeps shifting for a few frames: take the divider's box only
+    // once its x has held still for several animation frames (frames stall with the main thread under
+    // load, so this cannot be fooled by two quick reads that both happen before the next frame).
+    await divider.evaluate((el) => new Promise<void>((resolve) => {
+      let last = Number.NaN;
+      let still = 0;
+      const tick = () => {
+        const x = el.getBoundingClientRect().x;
+        still = x === last ? still + 1 : 0;
+        last = x;
+        if (still >= 8) resolve();
+        else requestAnimationFrame(tick);
+      };
+      tick();
+    }));
+    const d = (await divider.boundingBox())!;
     await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
     await page.mouse.down();
     await page.mouse.move(d.x - 150, d.y + d.height / 2, { steps: 8 });
