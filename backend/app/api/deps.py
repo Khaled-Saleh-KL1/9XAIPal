@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.connection import async_session_factory
 from app.core.config import Settings, settings
 from app.core import tracing
+from app.core.client_ip import client_ip
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
@@ -114,7 +115,7 @@ _AUTH_RATE_WINDOW_SECONDS = 60
 async def enforce_auth_rate_limit(request: Request) -> None:
     from app.core.redis import get_redis
 
-    ip = request.client.host if request.client else "unknown"
+    ip = client_ip(request)
     key = f"authrl:{ip}"
     r = get_redis()
     count = await r.incr(key)

@@ -630,6 +630,10 @@ class Settings(BaseSettings):
     # Per-client-IP request ceiling across all /api routes. Generous enough for
     # the UI's polling, low enough to blunt scripted abuse. 0 disables.
     rate_limit_per_minute: int = 300
+    # Direct peers allowed to tell us the real client address (X-Real-IP /
+    # X-Forwarded-For): loopback, and the docker bridge range, where nginx's
+    # connection arrives from the network gateway. See app/core/client_ip.py.
+    trusted_proxy_cidrs: str = "127.0.0.0/8,::1/128,172.16.0.0/12"
     # Fair sharing of the global LLM slots (app/api/deps.py::ask_slot). One
     # user may have this many heavy LLM requests (ask, notes, study chat)
     # running at once, and a request that cannot get a global slot within the
