@@ -1,9 +1,9 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReactNode, RefObject, MouseEvent } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import { calm, playful, reducedMotionFade } from './springs';
-import { useFocusTrap } from './useFocusTrap';
+import { restoreFocus, useFocusTrap } from './useFocusTrap';
 
 export function Sheet({
   open,
@@ -25,6 +25,7 @@ export function Sheet({
   panelClassName?: string;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const closingPanel = useRef<HTMLDivElement | null>(null);
   const backdropStarted = useRef(false);
   const reducedMotion = useReducedMotion();
   const handleKeyDown = useFocusTrap({
@@ -35,6 +36,11 @@ export function Sheet({
     onEscape: onClose,
     lockScroll: true,
   });
+
+  // The panel is gone by onExitComplete, so remember it while it is open.
+  useEffect(() => {
+    if (open) closingPanel.current = panelRef.current;
+  }, [open]);
 
   const handleBackdropDown = (event: MouseEvent<HTMLDivElement>) => {
     backdropStarted.current = event.target === event.currentTarget;
@@ -57,7 +63,7 @@ export function Sheet({
   if (typeof document === 'undefined') return null;
 
   return createPortal(
-    <AnimatePresence onExitComplete={() => returnFocusRef?.current?.focus()}>
+    <AnimatePresence onExitComplete={() => restoreFocus(returnFocusRef?.current, closingPanel.current)}>
       {open && (
         <m.div
           key="sheet-backdrop"

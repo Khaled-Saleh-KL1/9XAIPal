@@ -13,6 +13,16 @@ const focusableSelector = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+/**
+ * Give focus back to `target`, but never steal it: only when focus is lost (body/null)
+ * or still inside the container that is closing.
+ */
+export function restoreFocus(target: HTMLElement | null | undefined, container?: HTMLElement | null): void {
+  const current = document.activeElement;
+  if (current && current !== document.body && !(container && container.contains(current))) return;
+  target?.focus();
+}
+
 export function useFocusTrap({
   active,
   containerRef,
@@ -38,12 +48,13 @@ export function useFocusTrap({
     const previousOverflow = document.body.style.overflow;
     if (lockScroll) document.body.style.overflow = 'hidden';
 
+    const container = containerRef.current;
     const initial = initialFocusRef?.current ?? containerRef.current?.querySelector<HTMLElement>(focusableSelector);
     (initial ?? containerRef.current)?.focus();
 
     return () => {
       if (lockScroll) document.body.style.overflow = previousOverflow;
-      (returnFocusRef?.current ?? previouslyFocused)?.focus();
+      restoreFocus(returnFocusRef?.current ?? previouslyFocused, container);
     };
   }, [active, containerRef, initialFocusRef, returnFocusRef, lockScroll]);
 
