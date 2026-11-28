@@ -451,6 +451,8 @@ test.describe('keyboard-only walkthrough', () => {
     await page.setViewportSize({ width: 360, height: 740 });
     await topBarFits('header.landing-header');
 
+    // The counter is an init script that resets on every page load: check before re-entering.
+    expect(await pointerEvents()).toBe(0);
     state.signedIn = true;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
@@ -479,7 +481,26 @@ test.describe('keyboard-only walkthrough', () => {
     await page.locator('.reader-scroll').focus();
     await page.keyboard.press('p');
     await expect(page.locator('header.desk-bar')).toBeVisible();
-    await topBarFits('header.desk-bar', { scrolls: true });
+    // The desk bar already overflowed at 390px before the Keyboard button existed (it scrolls by
+    // design). Check on both desk pages that the button adds no more than its own width + gap.
+    const deskOverflow = (hideKeyboard: boolean) => page.evaluate((hide) => {
+      const style = document.createElement('style');
+      style.textContent = hide ? '.kbd-guide-btn{display:none!important}' : '';
+      document.head.appendChild(style);
+      const h = document.querySelector('header.desk-bar') as HTMLElement;
+      const out = { sw: h.scrollWidth, btn: (document.querySelector('.kbd-guide-btn') as HTMLElement).offsetWidth };
+      style.remove();
+      return out;
+    }, hideKeyboard);
+    for (const tab of ['Studies', 'Notes']) {
+      await tabTo(page, tab);
+      await page.keyboard.press('Enter');
+      await expect(page.locator(`.desk-tab.is-on`, { hasText: tab })).toHaveCount(1);
+      const without = await deskOverflow(true);
+      const withBtn = await deskOverflow(false);
+      expect(withBtn.sw - without.sw, `${tab}: the Keyboard button's added width`).toBeLessThanOrEqual(withBtn.btn + 12);
+      await topBarFits('header.desk-bar', { scrolls: true });
+    }
 
     expect(await pointerEvents()).toBe(0);
     expect(state.unmocked).toEqual([]);
