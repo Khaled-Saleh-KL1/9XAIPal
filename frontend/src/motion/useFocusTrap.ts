@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
 import type { LayerScope } from '../keyboard/catalog';
+import { focusMain, programmaticFocusOptions } from '../keyboard/focus';
 import { useLayer } from '../keyboard/hooks';
 import { handleKeydown } from '../keyboard/registry';
 
@@ -20,7 +21,8 @@ const focusableSelector = [
 export function restoreFocus(target: HTMLElement | null | undefined, container?: HTMLElement | null): void {
   const current = document.activeElement;
   if (current && current !== document.body && !(container && container.contains(current))) return;
-  target?.focus();
+  if (target?.isConnected) target.focus(programmaticFocusOptions());
+  else focusMain();
 }
 
 export function useFocusTrap({

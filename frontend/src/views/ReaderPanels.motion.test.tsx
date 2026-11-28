@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { GroundingReport, PaperMeta } from '../api';
@@ -50,7 +50,7 @@ describe('MarginaliaPanel focus on close', () => {
     const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' });
     elsewhere.focus();
     await waitFor(() => expect(document.querySelector('.marg-panel')).toBeNull());
-    await new Promise((r) => setTimeout(r, 50));
+    await act(async () => {});
     expect(elsewhere).toHaveFocus();
   });
 });

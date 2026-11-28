@@ -48,6 +48,11 @@ export function requestRouteFocus(): void {
   schedule();
 }
 
+/** Mouse/touch users must not see the page jump to wherever focus lands; keyboard users follow focus. */
+export function programmaticFocusOptions(): FocusOptions | undefined {
+  return document.documentElement.dataset.modality === 'keyboard' ? undefined : { preventScroll: true };
+}
+
 export function neighbourFor(el: Element, itemSelector: string): HTMLElement | null {
   const all = Array.from(document.querySelectorAll<HTMLElement>(itemSelector)).filter(
     (n) => n !== el && !el.contains(n) && !n.contains(el),
@@ -75,9 +80,8 @@ export function focusAfterRemoval(
   return () => {
     requestAnimationFrame(() => {
       const target = next?.isConnected ? (next.matches(FOCUSABLE) ? next : next.querySelector<HTMLElement>(FOCUSABLE)) : null;
-      // Only keyboard users should have the page follow focus; for mouse/touch the neighbour
-      // can be far off-screen and focusing it would scroll the reader away.
-      if (target) target.focus(document.documentElement.dataset.modality === 'keyboard' ? undefined : { preventScroll: true });
+      // For mouse/touch the neighbour can be far off-screen; focusing it must not scroll the reader.
+      if (target) target.focus(programmaticFocusOptions());
       else fallback();
     });
   };

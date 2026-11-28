@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MotionRoot } from '../motion';
@@ -44,7 +44,7 @@ describe('RawFilesPanel modal behavior', () => {
     const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' });
     elsewhere.focus();
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await new Promise((r) => setTimeout(r, 50));
+    await act(async () => {});
     expect(elsewhere).toHaveFocus();
   });
 });

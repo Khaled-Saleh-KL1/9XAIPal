@@ -1,8 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { __resetFocus, registerMainRegion } from '../keyboard/focus';
 import { MotionRoot } from '../motion';
 import { ImageLightbox } from './ImageLightbox';
+
+afterEach(() => __resetFocus());
 
 describe('ImageLightbox motion', () => {
   it('keeps the backdrop through the open state and exits after Escape', async () => {
@@ -111,21 +114,29 @@ describe('ImageLightbox motion', () => {
     const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' });
     elsewhere.focus();
     await waitFor(() => expect(document.querySelector('.lightbox-backdrop')).toBeNull());
-    await new Promise((r) => setTimeout(r, 50));
+    await act(async () => {});
     expect(elsewhere).toHaveFocus();
   });
 
-  it('closing with Escape returns focus to the image', async () => {
+  it('falls back to the main region when the opener was removed while open', async () => {
     const user = userEvent.setup();
-    renderPage();
+    render(
+      <MotionRoot>
+        <main tabIndex={-1} data-testid="region" ref={(el) => { if (el) registerMainRegion(el); }}>
+          <ImageLightbox />
+          <img data-testid="big" src="/big.png" alt="Big figure" />
+        </main>
+      </MotionRoot>,
+    );
     const image = screen.getByTestId('big');
     setWidth(image, 120);
     fireEvent.load(image);
     image.focus();
     await user.keyboard('{Enter}');
     await screen.findByRole('dialog');
+    image.remove();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(document.querySelector('.lightbox-backdrop')).toBeNull());
-    expect(image).toHaveFocus();
+    await waitFor(() => expect(screen.getByTestId('region')).toHaveFocus());
   });
 });

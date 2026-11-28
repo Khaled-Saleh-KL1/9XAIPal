@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../AppProviders';
 import { __resetFocus, focusAfterRemoval, focusMain, neighbourFor, registerMainRegion, requestRouteFocus } from './focus';
+import { restoreFocus } from '../motion/useFocusTrap';
 import { __resetRegistry } from './registry';
 import { useScreenRegion } from './hooks';
 import { useRef, useState } from 'react';
@@ -181,5 +182,25 @@ describe('focusAfterRemoval scrolling', () => {
   });
   it('scrolls the next item into view for keyboard users', async () => {
     expect(await removeFirst('keyboard')).toBeUndefined();
+  });
+});
+
+describe('restoreFocus', () => {
+  afterEach(() => { delete document.documentElement.dataset.modality; document.body.innerHTML = ''; __resetFocus(); });
+  it.each([['pointer', { preventScroll: true }], ['keyboard', undefined]])('focuses the opener for %s modality', (m, expected) => {
+    document.documentElement.dataset.modality = m;
+    document.body.innerHTML = '<button id="o">o</button>';
+    const o = document.getElementById('o')!;
+    const spy = vi.spyOn(o, 'focus');
+    restoreFocus(o);
+    expect(spy).toHaveBeenCalledWith(expected);
+  });
+  it('falls back to the main region when the opener is gone', () => {
+    document.body.innerHTML = '<main id="m" tabindex="-1"></main><button id="o">o</button>';
+    registerMainRegion(document.getElementById('m')!);
+    const o = document.getElementById('o')!;
+    o.remove();
+    restoreFocus(o);
+    expect(document.activeElement).toBe(document.getElementById('m'));
   });
 });
