@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import fitz  # PyMuPDF (only used by the degraded fallback)
+import httpx
 
 from app.core import tracing
 from app.core.config import settings
@@ -137,14 +138,33 @@ def extract_pdf_sync(
     server_proc: subprocess.Popen | None = None
     server_log_path: Path | None = None
     server_output_root: Path | None = None
-    if not os.getenv("MINERU_API_URL"):
+    # Shared always-on MinerU server (MINERU_API_URL): use it when it answers
+    # /health, otherwise fall back to our own per-extraction subprocess below.
+    shared_url = _shared_mineru_url()
+    if shared_url:
+        server_url = shared_url
+        logger.info(f"MinerU CLI will use the shared server at {shared_url}")
+    else:
         server_url, server_proc, server_log_path, server_output_root = _start_mineru_api_server(env)
-        logger.info(f"MinerU CLI will use external API at {server_url}")
+        logger.info(f"MinerU CLI will use its own API server at {server_url}")
+
+    def run_cli(out_dir: Path, page_range: Optional[tuple]) -> None:
+        # One CLI run. If the shared server fails mid-document (restart, OOM),
+        # start our own server and finish locally rather than losing the document.
+        nonlocal server_url, server_proc, server_log_path, server_output_root
+        try:
+            _run_mineru_cli(binary, pdf_path, out_dir, server_url, env, page_range)
+        except MinerUError:
+            if server_proc is not None:
+                raise
+            logger.warning("Shared MinerU server failed; retrying locally with its own server")
+            server_url, server_proc, server_log_path, server_output_root = _start_mineru_api_server(env)
+            _run_mineru_cli(binary, pdf_path, out_dir, server_url, env, page_range)
 
     try:
         if len(batches) <= 1:
             # Single-shot path: small doc, unknown page count, or batching off.
-            _run_mineru_cli(binary, pdf_path, output_dir, server_url, env, batches[0])
+            run_cli(output_dir, batches[0])
         else:
             # Batched path: extract each page range into its own temp dir using
             # the shared server, then merge into a single MinerU-style layout.
@@ -162,7 +182,7 @@ def extract_pdf_sync(
                     bdir = batch_root / f"batch_{i:04d}"
                     bdir.mkdir(parents=True, exist_ok=True)
                     logger.info(f"MinerU batch {i + 1}/{len(batches)}: pages {start}-{end}")
-                    _run_mineru_cli(binary, pdf_path, bdir, server_url, env, (start, end))
+                    run_cli(bdir, (start, end))
                     batch_outputs.append((bdir, start))
                     if on_progress:
                         try:
@@ -380,6 +400,21 @@ def _merge_batch_outputs(batch_outputs: list, output_dir: Path, stem: str) -> No
 # The fix is to start the server ourselves as a long-lived subprocess, point
 # the CLI at it via --api-url, and tear it down after the CLI exits. The
 # server stays up for the full extraction and we get a real exit code.
+
+def _shared_mineru_url() -> str | None:
+    """Return MINERU_API_URL when set and its /health says healthy, else None."""
+    url = (os.getenv("MINERU_API_URL") or "").strip().rstrip("/")
+    if not url:
+        return None
+    try:
+        r = httpx.get(f"{url}/health", timeout=3.0)
+        if r.status_code == 200 and r.json().get("status") == "healthy":
+            return url
+        logger.warning(f"Shared MinerU server at {url} answered {r.status_code}; using a local server")
+    except Exception as e:
+        logger.warning(f"Shared MinerU server at {url} unreachable ({type(e).__name__}); using a local server")
+    return None
+
 
 def _start_mineru_api_server(env: dict) -> tuple[str, "subprocess.Popen", Path, Path]:
     """Start the MinerU FastAPI server as a background subprocess.

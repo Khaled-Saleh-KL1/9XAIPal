@@ -2113,7 +2113,7 @@ Body: what it adds, the isolation evidence from Task 7, the rollout steps, and t
 - [ ] **Step 2: Server secrets (after merge, over SSH, values never printed)**
 
 ```bash
-ssh -o BatchMode=yes kl1@176.31.27.95 'cd ~/apps/9xaipal/backend && cp -p .env .env.bak-before-tracing-$(date +%Y%m%d%H%M%S) && umask 077 && {
+ssh -o BatchMode=yes kl1@<server address> 'cd ~/apps/9xaipal/backend && cp -p .env .env.bak-before-tracing-$(date +%Y%m%d%H%M%S) && umask 077 && {
   printf "\n# Pipeline tracing (Phoenix)\nTRACE_ENABLED=false\nPHOENIX_SECRET=%s1\nPHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD=%s\nPHOENIX_DEFAULT_RETENTION_POLICY_DAYS=14\n" \
     "$(openssl rand -hex 24)" "$(openssl rand -base64 18 | tr -d /+=)"
 } >> .env && chmod 600 .env && grep -c "^PHOENIX_" .env'
@@ -2123,7 +2123,7 @@ Then restart Phoenix so it reads them: `docker compose -f docker-compose.prod.ym
 
 - [ ] **Step 3: DNS and certificate (owner, needs sudo)**
 
-Check `dig +short A 9xaipal-trace.kl1.site @1.1.1.1` returns `176.31.27.95`. Then the owner runs the four commands at the top of `backend/nginx/9xaipal-trace.conf`. Verify: `curl -sI https://9xaipal-trace.kl1.site | head -1` → `HTTP/2 200` (or a redirect to the login page).
+Check `dig +short A 9xaipal-trace.kl1.site @1.1.1.1` returns `<server address>`. Then the owner runs the four commands at the top of `backend/nginx/9xaipal-trace.conf`. Verify: `curl -sI https://9xaipal-trace.kl1.site | head -1` → `HTTP/2 200` (or a redirect to the login page).
 
 - [ ] **Step 4: Connect the app**
 
