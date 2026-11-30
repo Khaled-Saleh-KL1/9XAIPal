@@ -7,7 +7,8 @@ keeps same-site and local deployments protected. JSON POSTs require a CORS
 preflight, and CORSMiddleware only allows explicit configured origins.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,10 +20,15 @@ from app.core.auth import (
     delete_session,
     get_session_user_id,
 )
-from app.core import capacity, turnstile
+from app.core import auth_limits, capacity, google_oidc, turnstile
+from app.core.client_ip import client_ip
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.database.repositories import users as user_repo
-from app.schemas.auth import SignupRequest, LoginRequest, UserResponse
+from app.schemas.auth import ForgotRequest, LoginRequest, RegisterRequest, SignupRequest, UserResponse
+from app.services import signin
+
+logger = get_logger(__name__)
 
 router = APIRouter()
 
@@ -43,8 +49,30 @@ def _set_session_cookie(response: Response, token: str) -> None:
 async def public_config():
     """What the sign-in screens need to know before anyone is logged in. The
     Turnstile site key is public by design; it is withheld while enforcement is
-    off so the widget only appears when the backend will really check it."""
-    return {"turnstile_site_key": (settings.turnstile_site_key or None) if turnstile.enabled() else None}
+    off so the widget only appears when the backend will really check it.
+
+    A `signin` block is added only when Firebase password sign-in or Google is
+    configured. Without it the answer is exactly what it always was, and the
+    screens offer the old email + password form."""
+    config = {"turnstile_site_key": (settings.turnstile_site_key or None) if turnstile.enabled() else None}
+    if settings.firebase_enabled or settings.google_enabled:
+        config["signin"] = {
+            "mode": "firebase" if settings.firebase_enabled else "local",
+            "forgot_password": settings.firebase_enabled,
+            "google": settings.google_enabled,
+            # Reserved: nothing implements it yet, so it is never offered.
+            "microsoft": False,
+        }
+    return config
+
+
+async def _issue_session(request: Request, response: Response, user_id, *, rotate: bool) -> None:
+    if rotate:
+        old = request.cookies.get(settings.session_cookie_name)
+        if old:
+            await delete_session(old)
+    token = await create_session(user_id)
+    _set_session_cookie(response, token)
 
 
 @router.post("/signup", response_model=UserResponse, status_code=201)
@@ -55,6 +83,9 @@ async def signup(
     db: AsyncSession = Depends(get_db),
     _rl: None = Depends(enforce_auth_rate_limit),
 ):
+    if settings.firebase_enabled:
+        # Passwords are never stored by us in this mode: create-account is /register (a name and an email).
+        raise HTTPException(status_code=400, detail="Create-account has changed. Please reload the page.")
     # Closed on a Cloudflare outage: see app.core.turnstile.
     await turnstile.require_human(request, payload.turnstile_token, action="signup", fail_open=False)
     existing = await user_repo.get_user_by_email(db, payload.email)
@@ -103,17 +134,16 @@ async def login(
     # Open on a Cloudflare outage, because the per-IP limit above has already
     # run and the password is still verified below: see app.core.turnstile.
     await turnstile.require_human(request, payload.turnstile_token, action="login", fail_open=True)
-    user = await user_repo.get_user_by_email(db, payload.email)
-    # Verify against the real hash when the user exists, or a dummy hash when
-    # they don't — always doing a real Argon2 verify either way, so "no such
-    # account" and "wrong password" take similar time and neither discloses
-    # whether the email is registered.
-    ok = verify_password_timing_safe(payload.password, user["password_hash"] if user else None)
-    if not user or not ok:
+    if settings.firebase_enabled:
+        await auth_limits.hit("login_ip_email", f"{client_ip(request)}|{payload.email}")
+    # The password check lives in app.services.signin: with Firebase off it is the
+    # local Argon2 verify (a real verify either way, so "no such account" and
+    # "wrong password" take similar time); with it on, see the auth doc.
+    user = await signin.password_login(db, payload.email, payload.password)
+    if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    token = await create_session(user["id"])
-    _set_session_cookie(response, token)
+    await _issue_session(request, response, user["id"], rotate=settings.firebase_enabled)
     return UserResponse(**user)
 
 
@@ -151,3 +181,130 @@ async def me(user: dict | None = Depends(get_current_user_optional)):
         "admitted": admitted,
         "queue_position": queue_position,
     }
+
+
+# ── Create account and forgot password (Firebase mode) ───────────────────────
+
+_CHECK_EMAIL = {"status": "check_email"}
+_ASCII_ONLY = "Please use an email address made of plain English letters, digits and . _ + - characters."
+
+
+def _require_firebase_mode() -> None:
+    if not settings.firebase_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+@router.post("/register", status_code=202)
+async def register(
+    request: Request,
+    payload: RegisterRequest,
+    background: BackgroundTasks,
+    _rl: None = Depends(enforce_auth_rate_limit),
+):
+    """Create an account from a name and an email. The answer is the same whether
+    or not the email already has an account, and the work (making the Firebase
+    account, recording it, sending the "set your password" mail) happens after it."""
+    _require_firebase_mode()
+    # Closed on a Cloudflare outage: see app.core.turnstile.
+    await turnstile.require_human(request, payload.turnstile_token, action="signup", fail_open=False)
+    if signin.ascii_email(payload.email) is None:
+        raise HTTPException(status_code=422, detail=_ASCII_ONLY)
+    await auth_limits.hit("register_ip", client_ip(request))
+    await auth_limits.hit("register_email", payload.email)
+    background.add_task(signin.request_password_setup, payload.email, payload.display_name, create=True)
+    return _CHECK_EMAIL
+
+
+@router.post("/forgot", status_code=202)
+async def forgot_password(
+    request: Request,
+    payload: ForgotRequest,
+    background: BackgroundTasks,
+    _rl: None = Depends(enforce_auth_rate_limit),
+):
+    """Send the reset mail when the email has an account that can use it. Always the same answer."""
+    _require_firebase_mode()
+    await turnstile.require_human(request, payload.turnstile_token, action="forgot", fail_open=False)
+    await auth_limits.hit("forgot_ip", client_ip(request))
+    await auth_limits.hit("forgot_email", payload.email)
+    if signin.ascii_email(payload.email) is not None:
+        background.add_task(signin.request_password_setup, payload.email, None, create=False)
+    return _CHECK_EMAIL
+
+
+# ── Google ───────────────────────────────────────────────────────────────────
+
+# Where the browser lands after the callback. Fixed on purpose: no parameter can change it.
+_AFTER_SIGN_IN = "/"
+_AFTER_FAILURE = "/#/signin?error=google"
+_AFTER_CANCEL = "/#/signin?error=google_cancelled"
+
+
+def _require_google() -> None:
+    if not settings.google_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def _binder_cookie_args() -> dict:
+    return dict(
+        key=google_oidc.BINDER_COOKIE,
+        httponly=True,
+        secure=not settings.debug,
+        samesite="lax",  # the callback is a top-level GET from Google, which Lax allows
+        path="/api/v1/auth/google",
+    )
+
+
+@router.get("/google/start")
+async def google_start(_rl: None = Depends(enforce_auth_rate_limit)):
+    """Send the browser to Google. No Turnstile here: it is a plain redirect that
+    creates nothing, and the per-IP limit already applies. Turnstile stays on the
+    routes that create accounts or send mail (register, forgot) and on login."""
+    _require_google()
+    url, binder = await google_oidc.begin()
+    response = RedirectResponse(url, status_code=302)
+    response.set_cookie(value=binder, max_age=google_oidc.FLOW_TTL_SECONDS, **_binder_cookie_args())
+    return response
+
+
+@router.get("/google/callback")
+async def google_callback(
+    request: Request,
+    code: str = "",
+    state: str = "",
+    error: str = "",
+    db: AsyncSession = Depends(get_db),
+    _rl: None = Depends(enforce_auth_rate_limit),
+):
+    _require_google()
+    binder = request.cookies.get(google_oidc.BINDER_COOKIE)
+
+    def finish(location: str) -> RedirectResponse:
+        out = RedirectResponse(location, status_code=302)
+        out.delete_cookie(key=google_oidc.BINDER_COOKIE, path="/api/v1/auth/google")
+        return out
+
+    try:
+        if error:
+            # The person said no at Google (or Google refused). Use up the flow, then go back to the sign-in screen.
+            try:
+                await google_oidc.discard_flow(state, binder)
+            except google_oidc.GoogleSignInError:
+                pass
+            return finish(_AFTER_CANCEL if error == "access_denied" else _AFTER_FAILURE)
+        identity = await google_oidc.complete(code, state, binder)
+        user = await signin.google_sign_in(db, identity)
+    except google_oidc.GoogleSignInError as exc:
+        logger.info("google sign-in refused: %s", exc.code)
+        return finish(_AFTER_FAILURE)
+    except signin.SignInRefused as exc:
+        logger.info("google sign-in refused: %s", exc.code)
+        return finish(_AFTER_FAILURE)
+
+    out = finish(_AFTER_SIGN_IN)
+    old = request.cookies.get(settings.session_cookie_name)
+    if old:
+        await delete_session(old)
+    token = await create_session(user["id"])
+    _set_session_cookie(out, token)
+    return out

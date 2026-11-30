@@ -21,6 +21,45 @@ CREATE TABLE IF NOT EXISTS users (
 -- normalize case correctly before insert.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email));
 
+-- Sign-in providers (Firebase password accounts, Google). All additive.
+-- A Google-only account has no local password at all.
+ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+-- TRUE once the local Argon2 hash may no longer open a session for this user:
+-- Google proved the mailbox, or the password was reset or changed in Firebase.
+-- The hash itself is left in place on purpose (rollback).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS local_password_disabled BOOLEAN NOT NULL DEFAULT FALSE;
+-- Set when the quiet move of a local password into Firebase succeeded.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS firebase_migrated_at TIMESTAMPTZ;
+
+-- Which outside account (provider, subject) belongs to which user.
+CREATE TABLE IF NOT EXISTS identities (
+    provider TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (provider, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_identities_user ON identities (user_id);
+
+-- Firebase password accounts that OUR routes created, and nothing else. A
+-- password sign-in is accepted only for a uid that has a row here, carrying the
+-- email recorded here (never one Firebase reports later). baseline_ms is
+-- Firebase's passwordUpdatedAt right after creation; proven becomes true once
+-- it moved (the mailbox owner chose a password), or at creation for a quiet
+-- move (origin migration), where the proof is the correct local password.
+CREATE TABLE IF NOT EXISTS password_accounts (
+    uid TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN ('signup', 'forgot', 'migration')),
+    baseline_ms BIGINT NOT NULL,
+    seen_ms BIGINT NOT NULL,
+    proven BOOLEAN NOT NULL DEFAULT FALSE,
+    revoked BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_password_accounts_user ON password_accounts (user_id);
+
 -- Documents table
 CREATE TABLE IF NOT EXISTS documents (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

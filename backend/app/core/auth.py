@@ -85,3 +85,27 @@ async def get_session_user_id(token: str) -> Optional[UUID]:
 async def delete_session(token: str) -> None:
     r = get_redis()
     await r.delete(_SESSION_KEY_PREFIX + token)
+
+
+async def end_user_sessions(user_id: UUID) -> int:
+    """End every session of one user (their password path was cancelled, or a
+    password change was seen). Sessions are keyed by token only, so this walks
+    the session keys; it is rare and the keyspace is small. Also frees the
+    user's capacity slot. Returns how many sessions were ended."""
+    r = get_redis()
+    wanted = str(user_id)
+    ended = 0
+    async for key in r.scan_iter(match=_SESSION_KEY_PREFIX + "*", count=500):
+        raw = await r.get(key)
+        if raw is None:
+            continue
+        try:
+            owner = json.loads(raw).get("user_id")
+        except (ValueError, AttributeError):
+            continue
+        if owner == wanted:
+            ended += await r.delete(key)
+    from app.core import capacity
+
+    await capacity.release(user_id)
+    return ended

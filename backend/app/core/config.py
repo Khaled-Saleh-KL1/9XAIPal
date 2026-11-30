@@ -676,6 +676,48 @@ class Settings(BaseSettings):
     def turnstile_hostname_list(self) -> list[str]:
         return [h.strip().lower() for h in self.turnstile_allowed_hostnames.split(",") if h.strip()]
 
+    # ── Firebase password sign-in and Google sign-in (all optional) ──────────
+    # See docs/02-architecture/auth.md and app/core/firebase.py. Everything here
+    # is OFF while the values are empty, and the app then behaves exactly as it
+    # did before these settings existed. The web API key and project id are
+    # public identifiers; they still live only in the server's untracked
+    # backend/.env, never in git.
+    firebase_api_key: str = ""
+    firebase_project_id: str = ""
+    # "on" uses Firebase whenever both values above are set. "off" is the
+    # instant fall-back switch: password sign-in goes back to the local hash
+    # (see app/services/signin.py for who can still get in).
+    firebase_auth_mode: Literal["off", "on"] = "on"
+    # Google sign-in (server-side OIDC code flow). Independent of Firebase.
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    # The public origin of the site, for the Google redirect URI
+    # ({public_url}/api/v1/auth/google/callback). Empty falls back to the first
+    # non-localhost entry of TURNSTILE_ALLOWED_HOSTNAMES, else http://localhost:5173.
+    public_url: str = ""
+    # Reserved for a later Microsoft sign-in. Nothing reads these yet and no
+    # button is ever shown for it.
+    microsoft_oauth_client_id: str = ""
+    microsoft_oauth_client_secret: str = ""
+
+    @property
+    def firebase_enabled(self) -> bool:
+        return self.firebase_auth_mode == "on" and bool(self.firebase_api_key and self.firebase_project_id)
+
+    @property
+    def google_enabled(self) -> bool:
+        return bool(self.google_oauth_client_id and self.google_oauth_client_secret)
+
+    @property
+    def public_origin(self) -> str:
+        explicit = self.public_url.strip().rstrip("/")
+        if explicit:
+            return explicit
+        for host in self.turnstile_hostname_list:
+            if host not in ("localhost", "127.0.0.1"):
+                return f"https://{host}"
+        return "http://localhost:5173"
+
     # ── Capacity: concurrent-active-user cap + waiting queue ────────────────
     # See app/core/capacity.py. "Active" = made an authenticated request in
     # the last ACTIVE_WINDOW_SECONDS, not "has a valid session" — a session

@@ -11,10 +11,11 @@ async def create_user(
     session: AsyncSession,
     *,
     email: str,
-    password_hash: str,
+    password_hash: Optional[str],
     display_name: Optional[str] = None,
 ) -> dict:
-    """Insert a new user. Caller must normalize/lowercase `email` first —
+    """Insert a new user. `password_hash` is None for an account that has no local
+    password (Google, or a Firebase password account). Caller must normalize/lowercase `email` first —
     the DB enforces case-insensitive uniqueness via a functional index, but
     normalizing here too keeps what's stored matching what's displayed."""
     result = await session.execute(

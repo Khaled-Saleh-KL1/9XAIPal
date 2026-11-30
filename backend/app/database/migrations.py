@@ -80,6 +80,29 @@ async def _ensure_recent_columns() -> None:
     partially failed due to the fragile split-on-; runner.
     """
     critical_alters = [
+        # Sign-in providers (schema.sql has the commented versions). A login
+        # that runs before these exist would crash, so they are repeated here.
+        "ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS local_password_disabled BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS firebase_migrated_at TIMESTAMPTZ",
+        """CREATE TABLE IF NOT EXISTS identities (
+            provider TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (provider, subject)
+        )""",
+        """CREATE TABLE IF NOT EXISTS password_accounts (
+            uid TEXT PRIMARY KEY,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            email TEXT NOT NULL,
+            origin TEXT NOT NULL CHECK (origin IN ('signup', 'forgot', 'migration')),
+            baseline_ms BIGINT NOT NULL,
+            seen_ms BIGINT NOT NULL,
+            proven BOOLEAN NOT NULL DEFAULT FALSE,
+            revoked BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )""",
         "ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS progress_updated_at TIMESTAMPTZ",
         """CREATE TABLE IF NOT EXISTS reading_order_executions (
             document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
