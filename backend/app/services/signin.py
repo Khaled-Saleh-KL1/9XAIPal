@@ -370,25 +370,25 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
     Gmail address is another account with its own mail, so it never uses this address's slot). What a
     sender spends is the sender's own: see auth_limits (one mail per address per couple of minutes, a
     per-(source address, address) hourly and daily cap, the source address's own budget, a high
-    per-address backstop and a global hard ceiling). All are silent skips, never an error: somebody who
+    per-address backstop, the source prefix's budget, and for a variant address with no account of its
+    own a per-canonical-mailbox cap; the global count only raises an alert). All are silent skips, never an error: somebody who
     only knows an email must not be able to use up the owner's chance to ask. When no mail went out (a
     send failed, there was nothing to send) the claim is released, so the owner can retry at once.
 
     `create` also refuses to make a NEW address that is a variant of a mailbox already held by an
     established account (a +tag or a dotted Gmail address of it), answers the same and sends nothing; a
     shell that nobody set a password for does not count, so nobody can pre-empt the owner's own sign-up.
-    New variants of one mailbox are capped per hour, and new accounts overall."""
+    `/forgot` and a repeat `/register` for a variant shell that was never proven send nothing either."""
     normalized = ascii_email(email)
     if normalized is None:
         return
+    variant = normalized != auth_limits.canonical_mailbox(normalized)
     claimed = False
     sent = False
     reserved_account = False
     created_now = False
+    variant_cap = False
     try:
-        if not await auth_limits.claim_mail(normalized, client_ip):
-            return
-        claimed = True
         async with async_session_factory() as db:
             user = await user_repo.get_user_by_email(db, normalized)
             if user is None:
@@ -396,9 +396,14 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
                     return
                 if await signin_repo.established_variant_exists(db, normalized, auth_limits.canonical_mailbox):
                     return
-                if not await auth_limits.claim_new_account(normalized):
-                    return
-                reserved_account = True
+                variant_cap = variant      # a variant with no account of its own shares its mailbox's silent cap
+            elif variant and await signin_repo.is_unproven_shell(db, user["id"]):
+                return                     # a variant shell nobody proved: nothing is sent (the owner's real address is not a variant)
+            if not await auth_limits.claim_mail(normalized, client_ip, variant_cap=variant_cap):
+                return
+            claimed = True
+            if user is None:
+                reserved_account = await auth_limits.claim_new_account(normalized)
                 try:
                     user = await user_repo.create_user(db, email=normalized, password_hash=None, display_name=display_name)
                     await db.commit()
@@ -420,7 +425,7 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
     finally:
         try:
             if claimed and not sent:
-                await auth_limits.release_mail(normalized, client_ip)
+                await auth_limits.release_mail(normalized, client_ip, variant_cap=variant_cap)
             if reserved_account and not created_now:
                 await auth_limits.release_new_account(normalized)
         except Exception as exc:  # noqa: BLE001 - the claims expire by themselves

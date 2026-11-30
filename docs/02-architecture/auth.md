@@ -344,7 +344,7 @@ process. See [capacity.py](../../backend/app/core/capacity.py) and
 
 | Setting | Effect |
 | --- | --- |
-| `FIREBASE_API_KEY` + `FIREBASE_PROJECT_ID` (+ `FIREBASE_AUTH_MODE=on`) | Firebase password accounts. `GET /auth/config` gains `signin.mode = "firebase"` and `forgot_password: true`. |
+| `FIREBASE_API_KEY` + `FIREBASE_PROJECT_ID` (+ `FIREBASE_AUTH_MODE=on`) **and** `TURNSTILE_SECRET_KEY` | Firebase password accounts. `GET /auth/config` gains `signin.mode = "firebase"` and `forgot_password: true`. Firebase mode REQUIRES Turnstile: with the Firebase values set but no Turnstile secret it stays OFF and one startup warning (`Firebase sign-in is OFF`) is logged, the same pattern as Google needing `PUBLIC_URL` (`settings.firebase_enabled`). |
 | `FIREBASE_AUTH_MODE=off` | Instant fall-back: behaves as if the keys were empty (see 6.6). |
 | `GOOGLE_OAUTH_CLIENT_ID` + `_SECRET` | Google sign-in, independent of Firebase. `signin.google = true`. |
 | neither | `GET /auth/config` is exactly `{"turnstile_site_key": ...}`. The `signin` block appears only when something is on. Microsoft is a reserved setting only: never advertised, nothing reads it. |
@@ -410,9 +410,10 @@ else accounts:signUp(random discarded pw)
 
 ```text
 POST /auth/login (Firebase mode)
-  per-IP limit, per-(IP,email) limit (8 / 5 min), per-IP failure limit (30 / 15 min), Turnstile (as today,
-  but fail CLOSED once the email has 5 failures in 15 min, and each further try waits 0.5 s more, up to 2.5 s).
-  There is NO per-email 429. Every REFUSED sign-in takes >= 1.2 s, answers the same 401 and is counted
+  per-IP limit, per-(IP,email) limit (8 / 5 min), per-IP failure limit (60 / 15 min), Turnstile (always
+  configured in this mode; fails open on a Cloudflare outage, but fail CLOSED once the email has 5 failures in
+  15 min, and each further try waits 0.5 s more, up to 2.5 s).
+  There is NO per-email 429 and NO per-account lock of any kind. Every REFUSED sign-in takes >= 1.2 s, answers the same 401 and is counted
   (per email and per IP); a success is not counted and clears the email's count.
   │
   ├─ no such user, or user has a Google identity ........... dummy Argon2 verify + one decoy Firebase
@@ -522,7 +523,7 @@ Firebase.
 
 | Route | Per-IP (10/min, shared) | Extra | Turnstile |
 | --- | --- | --- | --- |
-| `login` | yes | Firebase mode only: 8 per (IP, email) per 5 min and 60 failures per source per 15 min (429, the sender only; never for an "unknown" address); per account a failure count (below) | as today: required when enabled, fails open on a Cloudflare outage, except past 5 failures for that account in 15 min, then it fails closed (503); with Turnstile NOT configured, past 30 failures the account refuses password sign-in until the 15 min window ends (below) |
+| `login` | yes | Firebase mode only: 8 per (IP, email) per 5 min and 60 failures per source per 15 min (429, the sender only; never for an "unknown" address); per account a failure count (below) | always configured in this mode (Firebase mode is off without it); fails open on a Cloudflare outage, except past 5 failures for that account in 15 min, then it fails closed (503) and every try needs a fresh solve. There is no account lock (below) |
 | `register` | yes | 10/h per source; mail and sign-up caps (silent, below) | action `signup`, fails closed (503) |
 | `forgot` | yes | 10/h per source; mail caps (silent, below) | action `forgot`, fails closed (503) |
 | `google/start` | yes | 5 per minute per source | **not required**: a plain redirect that creates nothing and sends no mail |
@@ -542,34 +543,42 @@ enforces, all silently (the request is answered like any other and does nothing)
 2. 3 mails per hour and 10 per day per (source, address) pair: what a sender spends is the sender's own, so a third
    party cannot use up the owner's slots, and the owner's own source address has fresh ones;
 3. a backstop of 50 mails per day per address, which only a distributed flood reaches;
-4. the source's own budget of 10 mails per hour, reserved in the same call (not read, then spent) and given back
-   when no mail went out;
-5. a global hard ceiling of 3000 mails per hour: over it the claim fails closed (silent skip, one `ERROR` log line
-   `mail volume reached the hard ceiling` every 5 minutes), so a flood spread over many sources still stops while one
-   attacker at normal volume cannot reach it. Watch for that line.
+4. the source's own budget of 10 mails per hour, and the budget of its source PREFIX (IPv4 /24, IPv6 /48) of 30 per
+   hour, both reserved in the same call (not read, then spent) and given back when no mail went out;
+5. per canonical mailbox (`+tags`, Gmail dots, `googlemail.com` folded) 5 per hour and 15 per day, which applies ONLY
+   to a variant address that has no account of its own. The exact address of an existing account is exempt from
+   this cap (it has its own per-address caps above), so variants can never use up the owner's allowance.
+
+All hard limits are keyed by something an attacker cannot share with a victim (the sender's own address or prefix, an
+exact address, or a mailbox's variants). The GLOBAL counts (mails per hour, 3000; new accounts per hour, 600) are
+**alert-only**: past them one `ERROR` line (`mail volume passed the alert ceiling`, `sign-up volume passed the alert
+ceiling`) is logged every 5 minutes and nothing is refused, because a global cap that fails closed lets one flood stop
+mail for every owner. Watch for those lines; the backstop is Firebase's own project mail quota.
 
 When no mail went out (the send failed, or there was nothing to send) the claim and every count it took are given
-back at once, so the owner can retry. There is no ceiling per canonical mailbox (`+tags`, Gmail dots, `googlemail.com`
-folded) on mail, because any such shared count could be drained from outside to block the real address. Instead the
-sign-up route (`create`) controls the making of new addresses: it makes nothing and sends nothing for a NEW address that
-is a variant of a mailbox already held by an established account (one with a password, a Google identity or a proven
-password record), it counts new variants per canonical mailbox (5 per hour; the plain address is never held back by it)
-and new accounts overall (600 per hour hard ceiling). A registered-but-unfinished shell does not hold a mailbox, so
-nobody can use one to keep the real owner from signing up. Cost: a person who really wants a second, tagged account
-on a mailbox that already has one cannot create it through sign-up.
+back at once, so the owner can retry. The sign-up route (`create`) also controls the making of new addresses, all
+answered with the same 202:
 
-**Sign-in has no per-email 429 while a human check is available.** A per-email refusal would let a third party who
-can solve a Turnstile per try lock the owner out of the right password. Instead every password attempt is counted
-for its account first and atomically (15 min window, the same for every email so nothing is revealed; a success
-resets the count; an attempt refused before any password was checked, such as a failed human check or an outage,
-is given back). Past 5 failures the human check fails closed (a Cloudflare outage answers 503, not "let it
-through") and each try waits 0.5 s longer per extra failure (at most 2.5 s): the owner is slowed, never refused, and
-a correct password with a valid check always gets in. That leaves distributed guessing at one account bounded only by
-the Turnstile token each try needs. When Turnstile is NOT configured there is nothing else to stop it, so past 30
-failures in the window the account refuses password sign-in for the rest of the window with the generic "too many
-attempts, use Forgot password" 429 (the same for known and unknown emails; refused tries are not counted, so the lock
-does not grow). Residual, accepted: with Turnstile off a third party can keep the owner on Forgot password or Google; the
-fix is configuring Turnstile (production does). Other 429s come only from limits keyed by the sender's own source
+- a NEW address that is a variant of a mailbox already held by an established account (one with a password, a Google
+  identity or a proven password record) makes nothing and sends nothing;
+- `/forgot`, and a repeat `/register`, for a variant address whose account is a shell that was never proven (no
+  password, no Google identity, no proven record) send nothing. The first `/register` of a variant makes the shell and
+  sends its one mail. A shell for the plain address is mailed again as before, and a variant account with a proven
+  password or a local password is mailed as before;
+- a registered-but-unfinished shell does not hold a mailbox, so nobody can use one to keep the real owner from signing up.
+
+Cost: a person who really wants a second, tagged account on a mailbox that already has one cannot create it through
+sign-up, and a person who registered a tagged address and lost the first mail has to wait for no resend (use the plain
+address or Google).
+
+**Sign-in has no per-account lock, ever.** A counter that any sender can raise must never refuse the owner's correct
+credentials. Every password attempt is counted for its account first and atomically (15 min window, the same for every
+email so nothing is revealed; a success resets the count; an attempt refused before any password was checked, such as a
+failed human check or an outage, is given back). Past 5 failures every login for that account needs a fresh, fail-closed
+Turnstile solve (a Cloudflare outage answers 503, not "let it through") and each try waits 0.5 s longer per extra
+failure (at most 2.5 s): the owner is slowed, never refused, and a correct password with a valid check always gets in.
+Firebase mode requires Turnstile (6.1), so there is no "Turnstile not configured" branch that locks an account.
+Other 429s come only from limits keyed by the sender's own source
 (per source+email 8 per 5 min, 60 failures per source per 15 min), which an attacker cannot use against another
 person; a correct password is refused by them only from a source with that many recent failures (a shared office
 address with many typos). A Firebase
@@ -577,6 +586,17 @@ address with many typos). A Firebase
 accounts. It answers the same 401 as a wrong password (the log carries a warning with the user id only). The cost: a real
 user whom Firebase throttles sees "Invalid email or password" for a few minutes, with Forgot password and Google as
 the way out. Counters are updated by one Lua call so the expiry can never be lost.
+
+**Accepted residual risks (final ruling, 2026-11-30).** These are known and chosen over adding a hard lock or a
+fail-closed global cap. A reviewer who proposes re-adding either has the answer here and in `docs/decisions.md`.
+
+- Distributed guessing at one account is bounded by one Turnstile solve per guess, the growing delay, and Firebase's own
+  per-account throttling (which we map to the generic 401). It is not bounded by a lock, because a lock would let a
+  third party keep the owner out.
+- A large distributed sender can still cause many first-time mails to distinct mailboxes. The global alert and
+  Firebase's own project mail quota are the backstop; nothing refuses mail globally.
+- A variant shell that was never proven gets no second mail, so the owner of such an address uses the plain address or
+  Google (6.8 above).
 
 **Refused sign-ins look alike.** In Firebase mode every refused password sign-in (no account, Google-only account,
 wrong password, migrated account) makes exactly one Firebase call (a decoy address when there is no record), takes

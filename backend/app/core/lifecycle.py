@@ -18,6 +18,19 @@ from app.database.pgvector import create_vector_index, ensure_vector_dimension
 logger = get_logger(__name__)
 
 
+def warn_about_signin_settings() -> None:
+    """One warning each for a sign-in method that is configured but cannot be offered."""
+    from app.core.config import settings
+
+    if settings.google_configured and not settings.google_enabled:
+        logger.warning("Google sign-in is OFF: GOOGLE_OAUTH_CLIENT_ID/SECRET are set but PUBLIC_URL is empty.")
+    if settings.firebase_configured and not settings.firebase_enabled:
+        logger.warning(
+            "Firebase sign-in is OFF: FIREBASE_API_KEY/PROJECT_ID are set but TURNSTILE_SECRET_KEY is empty "
+            "(Firebase mode needs the human check)."
+        )
+
+
 async def _requeue_all_embeddings(session) -> None:
     """Dispatch embed_document Celery jobs for every document that has chunks.
 
@@ -188,8 +201,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await verify_connection()
     await apply_migrations()
 
-    if settings.google_configured and not settings.google_enabled:
-        logger.warning("Google sign-in is OFF: GOOGLE_OAUTH_CLIENT_ID/SECRET are set but PUBLIC_URL is empty.")
+    warn_about_signin_settings()
     from app.core.log_scrub import install_access_log_scrub
 
     install_access_log_scrub()

@@ -118,10 +118,10 @@ async def test_plus_tags_and_gmail_dots_are_each_their_own_address_but_cannot_be
     assert await user_row("he.ld+1@gmail.com") is None
 
 
-async def test_the_global_hourly_mail_ceiling_is_a_silent_fail_closed_brake(signin_client, fb, monkeypatch):
-    monkeypatch.setattr(auth_limits, "MAIL_GLOBAL_HARD", (2, 3600))
+async def test_the_global_hourly_mail_ceiling_only_raises_an_alert(signin_client, fb, monkeypatch):
+    monkeypatch.setattr(auth_limits, "MAIL_GLOBAL_ALERT", (2, 3600))
     codes = [(await register(signin_client, f"p{i}@example.com")).status_code for i in range(4)]
-    assert codes == [202] * 4 and len(fb.mails()) == 2
+    assert codes == [202] * 4 and len(fb.mails()) == 4
 
 
 async def test_the_claim_is_taken_back_by_a_mail_that_did_not_go_out(signin_client, fb, fresh_redis):
@@ -381,12 +381,12 @@ async def test_startup_migration_on_the_old_schema_with_real_rows_twice():
 
 async def test_every_sign_in_429_says_the_same_thing(signin_client, fb, monkeypatch):
     monkeypatch.setattr(auth_limits, "LOGIN_FAIL_IP", (3, 900))
-    monkeypatch.setattr(auth_limits, "LOGIN_LOCK_AFTER", 2)
     await proven_new_account(signin_client, fb)
     for i in range(3):    # one sender fails three times for each account
         for email in ("newbie@example.com", "ghost@example.com"):
             await signin_client.post("/api/v1/auth/login", json={"email": email, "password": "nope nope"}, headers={"X-Real-IP": "10.88.0.1"})
     from_sender = await signin_client.post("/api/v1/auth/login", json={"email": "ghost@example.com", "password": "x"}, headers={"X-Real-IP": "10.88.0.1"})
     from_account = await signin_client.post("/api/v1/auth/login", json={"email": "newbie@example.com", "password": PW}, headers={"X-Real-IP": "10.88.0.2"})
-    assert from_sender.status_code == from_account.status_code == 429
-    assert from_sender.json() == from_account.json() and "retry-after" in from_account.headers
+    assert from_sender.status_code == 429 and "retry-after" in from_sender.headers
+    assert from_sender.json()["detail"] == signin_service.THROTTLED
+    assert from_account.status_code == 200          # the account itself is never refused: only the sender is

@@ -140,8 +140,9 @@ async def login(
     # run and the password is still verified below: see app.core.turnstile.
     # Firebase mode adds, per email (the count moves for unknown emails too, so nothing is revealed):
     # after LOGIN_STRICT_AFTER failures the human check fails CLOSED and each try is slowed a little.
-    # There is no 429 on the email while a human check is configured: it would let anybody lock the owner out
-    # of the right password. Without one, past LOGIN_LOCK_AFTER the account refuses password sign-in for a while.
+    # There is never a 429 on the email: it would let anybody lock the owner out of the right password.
+    # Firebase mode requires Turnstile (settings.firebase_enabled), so the fresh solve each try needs is what
+    # bounds guessing at one account (residual risks: docs/02-architecture/auth.md, "Limits").
     ip = client_ip(request)
     sender = auth_limits.source_key(ip)
     counted = False
@@ -160,22 +161,13 @@ async def login(
             if ip != "unknown":
                 await auth_limits.hit("login_ip_email", f"{sender}|{payload.email}", signin.THROTTLED)
                 await auth_limits.refuse_if_failing(ip, signin.THROTTLED)
-            if not turnstile.enabled() and failures >= auth_limits.LOGIN_LOCK_AFTER:
-                # No human check is configured, so distributed guessing at one account has nothing else to stop it:
-                # refuse password sign-in for this account until the window runs out. The answer is the generic one
-                # and points to Forgot password. A residual: a third party can keep the owner on that path.
-                raise HTTPException(
-                    status_code=429,
-                    detail=signin.THROTTLED,
-                    headers={"Retry-After": str(auth_limits.LOGIN_FAIL_EMAIL_WINDOW)},
-                )
             if strict:
                 await asyncio.sleep(
                     min(failures - auth_limits.LOGIN_STRICT_AFTER + 1, auth_limits.LOGIN_SLOW_MAX_STEPS)
                     * auth_limits.LOGIN_SLOW_STEP
                 )
     except Exception:
-        # Refused before any password was checked (a failed human check, a sender limit, the lock): not a guess.
+        # Refused before any password was checked (a failed human check, a sender limit): not a guess.
         if counted:
             await auth_limits.refund_login_attempt(payload.email)
         raise

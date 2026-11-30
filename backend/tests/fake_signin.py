@@ -23,6 +23,8 @@ import secrets
 import time
 from urllib.parse import parse_qs, urlparse
 
+from unittest.mock import AsyncMock
+
 import httpx
 import pytest
 from cryptography import x509
@@ -33,6 +35,8 @@ from cryptography.x509.oid import NameOID
 from app.core import firebase, google_oidc, turnstile
 from app.core.config import settings
 from app.main import app
+
+REAL_REQUIRE_HUMAN = turnstile.require_human   # tests that are about the human check put this back (see test_firebase_signin.enforce_turnstile)
 
 API_KEY = "test-web-api-key"
 PROJECT_ID = "test-project"
@@ -254,6 +258,10 @@ def fb(monkeypatch):
     monkeypatch.setattr(settings, "firebase_api_key", API_KEY)
     monkeypatch.setattr(settings, "firebase_project_id", PROJECT_ID)
     monkeypatch.setattr(settings, "firebase_auth_mode", "on")
+    # Firebase mode needs Turnstile to be configured (settings.firebase_enabled). Most tests are not about the
+    # human check, so it is configured but waved through; enforce_turnstile() puts the real check back.
+    monkeypatch.setattr(settings, "turnstile_secret_key", "1x0000000000000000000000000000000AA")
+    monkeypatch.setattr(turnstile, "require_human", AsyncMock(return_value=None))
     monkeypatch.setattr(firebase, "_transport", fake.transport())
     # Refused sign-ins are padded to a time floor in production; tests that are not about timing skip the wait.
     from app.services import signin as signin_service

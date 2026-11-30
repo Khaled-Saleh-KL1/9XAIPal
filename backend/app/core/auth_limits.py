@@ -10,22 +10,26 @@ only a distributed flood reaches it.
   Over the quota it answers 429. It hurts nobody but the sender.
 * Failed password sign-ins are counted per account (``begin_login_attempt`` counts the attempt up
   front and atomically, ``clear`` resets it on success, ``refund_login_attempt`` takes it back when the
-  attempt was refused before any password was checked). The count never refuses by itself while a human
-  check can be asked for: the login route asks for a fail-closed Turnstile token past LOGIN_STRICT_AFTER,
-  and only when Turnstile is NOT configured does it refuse sign-in for that account past LOGIN_LOCK_AFTER,
-  for the rest of the window (the owner uses Forgot password; a documented residual).
+  attempt was refused before any password was checked). The count NEVER refuses by itself: there is no
+  per-account lock, because a counter any sender can raise must not refuse the owner's correct password.
+  Past LOGIN_STRICT_AFTER the login route asks for a fresh fail-closed Turnstile token (Firebase mode
+  requires Turnstile, see settings.firebase_enabled) and adds a capped, growing delay. Only per-source
+  limits answer 429 (they hurt the sender alone).
 * ``claim_mail`` / ``release_mail`` are for MAIL. The slot is claimed atomically BEFORE the send, keyed
-  by the EXACT address (each +tag or dotted Gmail address is its own account with its own mail):
+  by the EXACT address (each +tag or dotted Gmail address is its own account with its own mail). Every
+  HARD (silent) limit is keyed by something an attacker cannot share with a victim:
     - one mail per exact address per MAIL_COOLDOWN_SECONDS (a mail stays valid far longer, so the owner
       who is skipped inside that window already holds a usable one);
-    - 3 per hour and 10 per day per (source address, exact address) pair: what a sender spends is the
-      sender's own, never the owner's;
+    - 3 per hour and 10 per day per (source address, exact address) pair;
     - a high per-address daily backstop that no honest owner reaches;
-    - the source address's own hourly mail budget (reserved up front, given back when no mail goes);
-    - a global hourly hard ceiling, high enough that normal use and one attacker never reach it, that
-      fails CLOSED (silent skip plus an error log) so a distributed flood still stops.
-  ``claim_new_account`` / ``release_new_account`` give the same two global and per-mailbox brakes to the
-  sign-up route's creation of new accounts.
+    - the source address's own hourly mail budget and its source PREFIX budget (IPv4 /24, IPv6 /48, a
+      higher ceiling), reserved up front and given back when no mail goes;
+    - per canonical mailbox (+tags, Gmail dots and googlemail folded) an hourly and daily cap that applies
+      ONLY to a variant address with no account of its own: the exact address of an existing account is
+      exempt, so variants can never use up the owner's allowance.
+  The GLOBAL mail count is ALERT-ONLY: over MAIL_GLOBAL_ALERT an error is logged (once per 5 minutes) and
+  nothing is refused, because a global fail-closed cap would let one flood stop mail for every owner.
+  ``claim_new_account`` / ``release_new_account`` keep the same alert-only count for sign-ups.
   Nothing here ever answers an error for mail: a skipped request gets the same generic answer.
 
 Every counter is moved by one Lua call so its expiry can never be lost between two commands and
@@ -51,11 +55,9 @@ LIMITS = {
 }
 
 # FAILED password sign-ins, counted per account (the count moves for unknown emails too, so nothing is revealed).
-# Past LOGIN_STRICT_AFTER the login route asks for a fail-closed human check and slows down. With no human check
-# configured, past LOGIN_LOCK_AFTER it refuses password sign-in for that account until the window runs out.
+# Past LOGIN_STRICT_AFTER the login route asks for a fail-closed human check and slows down. It never locks.
 LOGIN_FAIL_EMAIL_WINDOW = 900
 LOGIN_STRICT_AFTER = 5
-LOGIN_LOCK_AFTER = 30
 # Per source address: past the limit that address gets a 429 (it only hurts the sender). 60 is high enough that
 # a shared office address with a few typos does not reach it, low enough to stop a guessing script.
 LOGIN_FAIL_IP = (60, 900)
@@ -71,12 +73,14 @@ PAIR_DAILY = (10, 86400)
 MAILBOX_DAILY_BACKSTOP = (50, 86400)
 # Mails per source address (an IPv6 /64 counts as one) and hour, reserved before the send and given back if none goes.
 MAIL_IP_BUDGET = (10, 3600)
-# All mails together: over this the claim fails closed and an error is logged.
-MAIL_GLOBAL_HARD = (3000, 3600)
-# New accounts made by the sign-up route: all together per hour, and per canonical mailbox (+tags and Gmail dots)
-# for addresses that are a variant of it (the plain address is never held back by it).
-NEW_ACCOUNT_GLOBAL_HARD = (600, 3600)
-VARIANT_CREATE_PER_MAILBOX = (5, 3600)
+# Mails per source prefix (IPv4 /24, IPv6 /48) and hour: higher than one address, so a hosting range cannot multiply it.
+MAIL_PREFIX_BUDGET = (30, 3600)
+# Mail to a VARIANT of a mailbox (a +tag or dotted Gmail address) that has no account of its own, per canonical mailbox.
+CANONICAL_HOURLY = (5, 3600)
+CANONICAL_DAILY = (15, 86400)
+# All mails together, and all new accounts together: over these an ERROR is logged, nothing is refused.
+MAIL_GLOBAL_ALERT = (3000, 3600)
+NEW_ACCOUNT_GLOBAL_ALERT = (600, 3600)
 
 _COUNT = """
 local c = redis.call('INCR', KEYS[1])
@@ -134,85 +138,100 @@ def source_key(ip: str) -> str:
     return str(addr)
 
 
+def source_prefix(ip: str) -> str:
+    """The wider key for the per-prefix mail budget: IPv4 /24, IPv6 /48 (an IPv4-mapped address counts as its IPv4)."""
+    try:
+        addr = ipaddress.ip_address((ip or "").strip())
+    except ValueError:
+        return ip or ""
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        else:
+            return str(ipaddress.ip_network(f"{addr}/48", strict=False))
+    return str(ipaddress.ip_network(f"{addr}/24", strict=False))
+
+
 def _mail_key(kind: str, address: str) -> str:
     return f"authrl:{kind}:{_digest(address)}"
 
 
-# KEYS: 1 recent-mail claim, 2 pair hour, 3 pair day, 4 address day, 5 source budget, 6 global, 7 alarm marker.
-# ARGV: cooldown, then (limit, window) for keys 2 to 6. Answers 1 (claimed), 0 (skip), 2 (global ceiling, first
-# time in a while, so the caller logs it), 3 (global ceiling again).
+# KEYS: 1 recent-mail claim, 2 alarm marker, 3 global count (alert only), 4.. hard counters.
+# ARGV: 1 cooldown, 2 alert limit, 3 global window, then (limit, window) per hard counter.
+# Answers 1 (claimed), 0 (skip), 2 (claimed, and the global alert limit is passed for the first time in a
+# while, so the caller logs it).
 _CLAIM = """
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
-for i = 2, 5 do
-  if tonumber(redis.call('GET', KEYS[i]) or '0') >= tonumber(ARGV[2 * i - 2]) then return 0 end
-end
-if tonumber(redis.call('GET', KEYS[6]) or '0') >= tonumber(ARGV[10]) then
-  if redis.call('SET', KEYS[7], 1, 'NX', 'EX', 300) then return 2 end
-  return 3
+local m = #KEYS - 3
+for j = 1, m do
+  if tonumber(redis.call('GET', KEYS[3 + j]) or '0') >= tonumber(ARGV[2 + 2 * j]) then return 0 end
 end
 redis.call('SET', KEYS[1], 1, 'EX', ARGV[1])
-for i = 2, 6 do
-  if redis.call('INCR', KEYS[i]) == 1 then redis.call('EXPIRE', KEYS[i], ARGV[2 * i - 1]) end
+local g = redis.call('INCR', KEYS[3])
+if g == 1 then redis.call('EXPIRE', KEYS[3], ARGV[3]) end
+for j = 1, m do
+  if redis.call('INCR', KEYS[3 + j]) == 1 then redis.call('EXPIRE', KEYS[3 + j], ARGV[3 + 2 * j]) end
 end
+if g > tonumber(ARGV[2]) and redis.call('SET', KEYS[2], 1, 'NX', 'EX', 300) then return 2 end
 return 1
 """
 
 _RELEASE = """
 redis.call('DEL', KEYS[1])
-for i = 2, 6 do
+for i = 2, #KEYS do
   if tonumber(redis.call('GET', KEYS[i]) or '0') > 1 then redis.call('DECR', KEYS[i]) else redis.call('DEL', KEYS[i]) end
 end
 return 1
 """
 
 
-def _mail_keys(address: str, source_ip: str) -> list[str]:
+def _mail_counters(address: str, source_ip: str, variant_cap: bool) -> list[tuple[str, tuple[int, int]]]:
+    """The hard counters one mail takes, as (key, (limit, window)). A source address that is unknown (every
+    visitor would share it) is not counted on the prefix."""
     source = source_key(source_ip) or "-"
-    return [
-        _mail_key("mail_sent", address),
-        _mail_key("mail_pair_hour", f"{source}|{address}"),
-        _mail_key("mail_pair_day", f"{source}|{address}"),
-        _mail_key("mail_addr_day", address),
-        _mail_key("mail_ip", source),
-        "authrl:mail_global",
-        "authrl:mail_global_alarm",
+    counters = [
+        (_mail_key("mail_pair_hour", f"{source}|{address}"), PAIR_HOURLY),
+        (_mail_key("mail_pair_day", f"{source}|{address}"), PAIR_DAILY),
+        (_mail_key("mail_addr_day", address), MAILBOX_DAILY_BACKSTOP),
+        (_mail_key("mail_ip", source), MAIL_IP_BUDGET),
     ]
+    if source_ip and source_ip != "unknown":
+        counters.append((_mail_key("mail_prefix", source_prefix(source_ip)), MAIL_PREFIX_BUDGET))
+    if variant_cap:
+        canonical = canonical_mailbox(address)
+        counters.append((_mail_key("mail_canon_hour", canonical), CANONICAL_HOURLY))
+        counters.append((_mail_key("mail_canon_day", canonical), CANONICAL_DAILY))
+    return counters
 
 
-async def claim_mail(address: str, source_ip: str = "") -> bool:
+async def claim_mail(address: str, source_ip: str = "", *, variant_cap: bool = False) -> bool:
     """Take the one mail slot for this EXACT address, atomically, before any work or send. False
-    (skip silently) while a mail went out recently, when this source address already asked for this
-    address too often or used up its own mail budget, when the address is over its high backstop, or
-    when the global ceiling is reached. A True answer must be followed by release_mail unless the mail
-    really went out."""
+    (skip silently) while a mail went out recently, when this source address (or its prefix) already asked
+    for this address too often or used up its mail budget, when the address is over its high backstop, or,
+    with ``variant_cap`` (a variant address that has no account of its own), when its canonical mailbox
+    is over the variant cap. The global count only raises an alert. A True answer must be followed by
+    release_mail (same arguments) unless the mail really went out."""
     address = address.strip().lower()
-    limits = (PAIR_HOURLY, PAIR_DAILY, MAILBOX_DAILY_BACKSTOP, MAIL_IP_BUDGET, MAIL_GLOBAL_HARD)
-    argv = [MAIL_COOLDOWN_SECONDS] + [v for pair in limits for v in pair]
-    result = int(await get_redis().eval(_CLAIM, 7, *_mail_keys(address, source_ip), *argv))
+    counters = _mail_counters(address, source_ip, variant_cap)
+    argv = [MAIL_COOLDOWN_SECONDS, MAIL_GLOBAL_ALERT[0], MAIL_GLOBAL_ALERT[1]] + [v for _, lim in counters for v in lim]
+    keys = [_mail_key("mail_sent", address), "authrl:mail_global_alarm", "authrl:mail_global"] + [k for k, _ in counters]
+    result = int(await get_redis().eval(_CLAIM, len(keys), *keys, *argv))
     if result == 2:
         logger.error(
-            "mail volume reached the hard ceiling (%s mails in an hour): new mails are skipped until it drops; check for abuse",
-            MAIL_GLOBAL_HARD[0],
+            "mail volume passed the alert ceiling (%s mails in an hour); nothing is refused, check for abuse and the mail provider's quota",
+            MAIL_GLOBAL_ALERT[0],
         )
-    return result == 1
+    return result in (1, 2)
 
 
-async def release_mail(address: str, source_ip: str = "") -> None:
+async def release_mail(address: str, source_ip: str = "", *, variant_cap: bool = False) -> None:
     """Give the slot back (and every count it took) because no mail went out, so the owner can retry at once."""
-    await get_redis().eval(_RELEASE, 6, *_mail_keys(address.strip().lower(), source_ip)[:6])
+    address = address.strip().lower()
+    keys = [_mail_key("mail_sent", address), "authrl:mail_global"] + [k for k, _ in _mail_counters(address, source_ip, variant_cap)]
+    await get_redis().eval(_RELEASE, len(keys), *keys)
 
 
-# ── new accounts made by the sign-up route ────────────────────────────────────
-
-_RESERVE = """
-for i = 1, #KEYS do
-  if tonumber(redis.call('GET', KEYS[i]) or '0') >= tonumber(ARGV[2 * i - 1]) then return 0 end
-end
-for i = 1, #KEYS do
-  if redis.call('INCR', KEYS[i]) == 1 then redis.call('EXPIRE', KEYS[i], ARGV[2 * i]) end
-end
-return 1
-"""
+# ── new accounts made by the sign-up route (alert-only count) ─────────────────
 
 _GIVE_BACK = """
 for i = 1, #KEYS do
@@ -221,29 +240,27 @@ end
 return 1
 """
 
-
-def _new_account_keys(address: str) -> tuple[list[str], list[tuple[int, int]]]:
-    keys, limits = ["authrl:new_account_global"], [NEW_ACCOUNT_GLOBAL_HARD]
-    canonical = canonical_mailbox(address)
-    if address.strip().lower() != canonical:   # only a variant counts against its mailbox: the plain address never does
-        keys.append(_mail_key("new_variant", canonical))
-        limits.append(VARIANT_CREATE_PER_MAILBOX)
-    return keys, limits
+_ALERT_COUNT = """
+local c = redis.call('INCR', KEYS[1])
+if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[2]) end
+if c > tonumber(ARGV[1]) and redis.call('SET', KEYS[2], 1, 'NX', 'EX', 300) then return 2 end
+return 1
+"""
 
 
 async def claim_new_account(address: str) -> bool:
-    """Reserve the right to make one new account for this address (atomic). Give it back with
-    release_new_account when no account was made."""
-    keys, limits = _new_account_keys(address)
-    ok = int(await get_redis().eval(_RESERVE, len(keys), *keys, *[v for pair in limits for v in pair]))
-    if not ok:
-        logger.warning("new account skipped: a sign-up ceiling is reached")
-    return ok == 1
+    """Count one new account made by the sign-up route. Always True: the global count only raises an alert
+    (the per-mailbox cap on variants lives in claim_mail). Give the count back with release_new_account
+    when no account was made."""
+    limit, window = NEW_ACCOUNT_GLOBAL_ALERT
+    result = int(await get_redis().eval(_ALERT_COUNT, 2, "authrl:new_account_global", "authrl:new_account_alarm", limit, window))
+    if result == 2:
+        logger.error("sign-up volume passed the alert ceiling (%s new accounts in an hour); nothing is refused, check for abuse", limit)
+    return True
 
 
 async def release_new_account(address: str) -> None:
-    keys, _ = _new_account_keys(address)
-    await get_redis().eval(_GIVE_BACK, len(keys), *keys)
+    await get_redis().eval(_GIVE_BACK, 1, "authrl:new_account_global")
 
 
 # ── failed sign-ins (never a reason to refuse correct credentials while a human check is possible) ──

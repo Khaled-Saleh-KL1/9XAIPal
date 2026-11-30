@@ -151,3 +151,18 @@ async def established_variant_exists(session: AsyncSession, address: str, canoni
         {"domains": domains, "local": local, "address": address},
     )
     return result.first() is not None
+
+
+async def is_unproven_shell(session: AsyncSession, user_id: UUID) -> bool:
+    """Whether the account was only registered and never finished: no password, no Google identity and no
+    proven, unrevoked password record."""
+    result = await session.execute(
+        text("""
+            SELECT 1 FROM users u
+            WHERE u.id = :u AND u.password_hash IS NULL
+              AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id)
+              AND NOT EXISTS (SELECT 1 FROM password_accounts p WHERE p.user_id = u.id AND p.proven AND NOT p.revoked)
+        """),
+        {"u": user_id},
+    )
+    return result.first() is not None
