@@ -1,0 +1,11 @@
+{
+  "paper_id": "article-1", "title": "A Short Article", "doc_kind": "article", "status": "complete",
+  "page_count": null, "extractor": "trafilatura", "source_url": "https://example.com/an-article",
+  "strict_scope": true, "total": 3,
+  "outline": [{ "sequence_order": 0, "text": "A Short Article", "level": 1 }],
+  "blocks": [
+    { "id": "a-0", "sequence_order": 0, "structural_type": "heading", "content_markdown": "# A Short Article", "plain_text": "A Short Article", "heading_path": ["A Short Article"], "page_start": null, "page_end": null, "image_url": null },
+    { "id": "a-1", "sequence_order": 1, "structural_type": "paragraph", "content_markdown": "The first paragraph of the article.", "plain_text": "The first paragraph of the article.", "heading_path": ["A Short Article"], "page_start": null, "page_end": null, "image_url": null },
+    { "id": "a-2", "sequence_order": 2, "structural_type": "paragraph", "content_markdown": "The second paragraph of the article.", "plain_text": "The second paragraph of the article.", "heading_path": ["A Short Article"], "page_start": null, "page_end": null, "image_url": null }
+  ]
+}

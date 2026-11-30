@@ -71,6 +71,7 @@ describe('DeskView mobile rail motion', () => {
       </MotionRoot>,
     );
 
+    expect(screen.getByRole('button', { name: 'Keyboard' })).toBeInTheDocument();
     const rail = container.querySelector('.rail');
     expect(rail).not.toBeNull();
     expect(rail).not.toHaveAttribute('inert');

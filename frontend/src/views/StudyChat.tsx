@@ -13,6 +13,7 @@ import { textDirection } from '../lib/documentDirection';
 import { playful, Pressable, reducedMotionFade } from '../motion';
 import { StreamingCaret } from './StreamingCaret';
 import { AnswerViewport } from '../components/AnswerViewport';
+import { useMenuKeys } from '../keyboard/useMenuKeys';
 
 /**
  * The desk's chat.
@@ -270,9 +271,26 @@ export function StudyChat({
     inputRef.current?.focus({ preventScroll: true });
   }, [scopeName]);
 
+  // The box is disabled while an answer is pending, and a disabled field cannot
+  // keep focus: when the answer lands, give it back, but only if the box had focus
+  // when the question was sent (a phone's closed keyboard must not reopen) and the
+  // reader has not moved on.
+  const wasPending = useRef(false);
+  const sentFromBox = useRef(false);
+  useEffect(() => {
+    const busy = !!pending;
+    const active = document.activeElement;
+    if (wasPending.current && !busy && sentFromBox.current && (!active || active === document.body)) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+    if (wasPending.current && !busy) sentFromBox.current = false;
+    wasPending.current = busy;
+  }, [pending]);
+
   const send = () => {
     const q = draft.trim();
     if (!q || pending) return;
+    sentFromBox.current = document.activeElement === inputRef.current;
     onAsk(q);
     setDraft('');
     atBottom.current = true;
@@ -323,7 +341,7 @@ export function StudyChat({
             {papers.length > 0 && (
               <div className="chat-openers">
                 {OPENERS.map((q) => (
-                  <button key={q} type="button" onClick={() => onAsk(q)}>{q}</button>
+                  <button key={q} type="button" onClick={() => { sentFromBox.current = false; onAsk(q); }}>{q}</button>
                 ))}
               </div>
             )}
@@ -499,19 +517,20 @@ function ConversationSwitch({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
+    return () => window.removeEventListener('mousedown', onDown);
   }, [open]);
+  const onMenuKeyDown = useMenuKeys({ open, menuRef: listRef, triggerRef, close: () => setOpen(false) });
 
   return (
     <div ref={ref} className="chat-convs">
       {conversations.length > 0 && (
-        <button type="button" className="chat-convs-toggle" onClick={() => setOpen((v) => !v)} title="Switch chat" aria-expanded={open}>
+        <button ref={triggerRef} type="button" className="chat-convs-toggle" onClick={() => setOpen((v) => !v)} title="Switch chat" aria-expanded={open}>
           Chats · {conversations.length} <span aria-hidden="true">▾</span>
         </button>
       )}
@@ -525,7 +544,7 @@ function ConversationSwitch({
         + New chat
       </button>
       {open && (
-        <div className="chat-convs-list" role="menu">
+        <div ref={listRef} className="chat-convs-list" role="menu" onKeyDown={onMenuKeyDown}>
           <div className="chat-convs-head">This scope · {conversations.length} chat{conversations.length !== 1 ? 's' : ''}</div>
           <div className="chat-convs-scroll thin-scroll">
             {conversations.map((c) => {

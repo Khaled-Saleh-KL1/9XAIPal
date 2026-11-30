@@ -5,6 +5,7 @@
  * article with margin notes (see ArticleReader.tsx); ReadingView.tsx picks
  * between the two. Nothing here is on the paper path.
  */
+import { nextChatWidth, CHAT_WIDTH_MIN, CHAT_WIDTH_MAX } from './chatWidth';
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { m, useReducedMotion } from 'motion/react';
 import ReactMarkdown from 'react-markdown';
@@ -18,6 +19,7 @@ import { UserMenuInline } from '../components/UserMenu';
 import { TitleEditor } from '../components/TitleEditor';
 import { useConfirm } from '../components/ConfirmDialog';
 import { ChatPane } from './ChatPane';
+import { useScreenRegion, useShortcut } from '../keyboard/hooks';
 import { BookNotes } from './BookNotes';
 import { calm, reducedMotionFade } from '../motion/springs';
 import { PageMapProvider, useFetchedPageMap } from '../lib/pageMap';
@@ -36,6 +38,7 @@ import {
   type PaperMeta,
   type Chapter,
 } from '../api';
+import { KeyboardButton } from '../keyboard/KeyboardButton';
 
 // ── Granular reveal helpers ────────────────────────────────────────────────
 
@@ -162,7 +165,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
     : null;
 
   const readerRef = useRef<HTMLDivElement>(null);
-  const dPressed = useRef(false);
+  useScreenRegion('book', readerRef);
 
   // ── Resizable split: chat-pane width as a percentage of the layout area.
   // Persisted across sessions; clamped to [20%, 75%] so neither pane vanishes.
@@ -654,24 +657,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
   // Legacy alias kept for minimal breakage
   const revealNext = revealNextUnit;
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'd' || e.key === 'D') dPressed.current = true;
-      if (e.key === 'ArrowDown' && dPressed.current) {
-        e.preventDefault();
-        revealNext();
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'd' || e.key === 'D') dPressed.current = false;
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [revealNext]);
+  useShortcut('book.reveal', () => revealNext());
 
   // ⚠ Both timers are held in a ref so they can be stopped, because neither
   // is owned by the render that started them. Reconstruction takes up to two
@@ -946,6 +932,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
           {/* No scope switch: the book's chat is always scoped to the book —
               what has been revealed so far (maxSequenceId) — and reaches for
               the web only when the question asks for it. */}
+          <KeyboardButton />
           <span className="mx-1 h-4 w-px" style={{ background: 'var(--border)' }} />
           <UserMenuInline />
         </div>
@@ -980,7 +967,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
                 }
           }
         >
-          <div ref={readerRef} className="flex-1 overflow-y-auto thin-scroll">
+          <div ref={readerRef} tabIndex={0} className="flex-1 overflow-y-auto thin-scroll">
             <div className="max-w-[680px] mx-auto px-10 pt-16 pb-40">
 
               {/* paper meta: driven by real backend data */}
@@ -1197,6 +1184,20 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
             role="separator"
             aria-orientation="vertical"
             title="Drag to resize chat"
+            tabIndex={0}
+            aria-label="Resize chat panel"
+            aria-valuenow={Math.round(chatWidthPct)}
+            aria-valuemin={CHAT_WIDTH_MIN}
+            aria-valuemax={CHAT_WIDTH_MAX}
+            onKeyDown={(e) => {
+              if (e.ctrlKey || e.altKey || e.metaKey) return;
+              const v = nextChatWidth(e.key, e.shiftKey, chatWidthPct);
+              if (v !== null) {
+                e.preventDefault();
+                setChatWidthPct(v);
+                try { localStorage.setItem('pal:chat:width', String(v)); } catch { /* no-op */ }
+              }
+            }}
             className="shrink-0 relative group cursor-col-resize select-none"
             style={{ width: 6, background: 'var(--border)' }}
             onMouseDown={(e) => {

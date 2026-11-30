@@ -103,7 +103,7 @@ describe('NoteWall motion', () => {
     expect(props?.drag).toBe(false);
     expect(props?.onPointerMove).toBeUndefined();
     expect(props?.onPointerLeave).toBeUndefined();
-    expect(props?.style).toBeUndefined();
+    expect(props?.style).not.toHaveProperty('rotateX');
     fireEvent.pointerMove(textarea, { pointerType: 'mouse', clientX: 80, clientY: 20 });
     expect(textarea).toHaveValue('Edit this wall note');
   });

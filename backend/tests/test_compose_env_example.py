@@ -75,7 +75,7 @@ def test_sample_and_production_compose_use_the_production_ingestion_defaults():
         "ALLOW_PYMUPDF_FALLBACK": "true",
         "DB_POOL_SIZE": "10",
         "DB_MAX_OVERFLOW": "15",
-        "MAX_UPLOAD_SIZE_MB": "500",
+        "MAX_UPLOAD_SIZE_MB": "300",
     }.items() <= sample.items()
 
     production = _load_compose("docker-compose.prod.yml")["services"]
@@ -131,3 +131,13 @@ def test_model_availability_refresh_defaults_reach_the_light_worker():
     for name in COMPOSE_FILES:
         light = _load_compose(name)["services"]["celery_worker_light"]
         assert {key: light["environment"].get(key) for key in expected} == expected
+
+
+def test_upload_limit_is_300_mb_everywhere():
+    from app.core.config import Settings
+
+    assert Settings.model_fields["max_upload_size_mb"].default == 300
+    prod_env = (BACKEND_ROOT / ".env.prod").read_text()
+    assert "\nMAX_UPLOAD_SIZE_MB=300\n" in prod_env
+    compose = _load_compose("docker-compose.prod.yml")["services"]
+    assert compose["api"]["environment"]["MAX_UPLOAD_SIZE_MB"] == "${MAX_UPLOAD_SIZE_MB:-300}"

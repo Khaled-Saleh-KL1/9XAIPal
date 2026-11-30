@@ -100,6 +100,18 @@ describe('Sheet', () => {
     expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus();
   });
 
+  it('does not steal focus back when focus has moved to an element outside the closing sheet', async () => {
+    render(<SheetHarness />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await screen.findByRole('dialog');
+    // e.g. a newer layer (processing overlay) took focus while this sheet exits
+    screen.getByRole('button', { name: 'Outside' }).focus();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
+  });
+
   it('traps Tab inside the sheet', async () => {
     render(<SheetHarness />);
     await userEvent.click(screen.getByRole('button', { name: 'Open' }));
@@ -107,6 +119,20 @@ describe('Sheet', () => {
     screen.getByRole('button', { name: 'Last' }).focus();
     await userEvent.tab();
     expect(screen.getByLabelText('first')).toHaveFocus();
+  });
+
+  it('Escape with two Sheets open closes only the top one', async () => {
+    const outer = vi.fn();
+    const inner = vi.fn();
+    render(
+      <MotionRoot>
+        <Sheet open onClose={outer} labelledBy="a"><h2 id="a">A</h2><button>a</button></Sheet>
+        <Sheet open onClose={inner} labelledBy="b"><h2 id="b">B</h2><button>b</button></Sheet>
+      </MotionRoot>,
+    );
+    await userEvent.keyboard('{Escape}');
+    expect(inner).toHaveBeenCalledOnce();
+    expect(outer).not.toHaveBeenCalled();
   });
 
   it('closes on backdrop click', async () => {

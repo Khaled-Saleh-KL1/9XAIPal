@@ -140,7 +140,7 @@ streams flushing to the browser instead of sitting in a buffer. `.mjs` gets an e
 module script (pdf.js's worker) served as `application/octet-stream` — the viewer stays blank with
 no visible error. `Cache-Control: no-cache` on `index.html` because each deploy wipes and replaces
 every content-hashed asset; a back/forward navigation served from cache would reference bundles
-that no longer exist. `client_max_body_size 500m` mirrors `MAX_UPLOAD_SIZE_MB` — nginx rejects a
+that no longer exist. `client_max_body_size 310m` on the two upload routes mirrors `MAX_UPLOAD_SIZE_MB` (everything else under `/api/` is capped at 50m) — nginx rejects a
 larger body with its own bare 413 page before the API sees it. There is deliberately no
 `/static/` route any more (feature 91).
 

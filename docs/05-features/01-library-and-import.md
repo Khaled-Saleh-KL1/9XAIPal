@@ -55,7 +55,7 @@ and `_stream_pdf_upload`.
    `/papers/upload?kind=…`, gets `{id, status:'processing'}` back, and starts polling
    `/papers/{id}/progress` every second (feature 5).
 4. Server side, `_stream_pdf_upload` reads the multipart body in **1 MB chunks**, writing straight
-   to `documents/<uuid>.pdf`, counting bytes as it goes: past `MAX_UPLOAD_SIZE_MB` (500) it raises
+   to `documents/<uuid>.pdf`, counting bytes as it goes: past `MAX_UPLOAD_SIZE_MB` (300) it raises
    `413` and unlinks the partial file; if the first 1 KB has no `%PDF-` header it raises `415`
    (the PDF spec requires the header within the first 1024 bytes — checking content, not the
    filename, blocks an executable renamed `.pdf`). A second copy goes to `assets/<doc_id>.pdf`
@@ -75,7 +75,7 @@ and `_stream_pdf_upload`.
 - *Streaming, not `await file.read()`.* The old code read the whole body into memory, then checked
   the size, then wrote it twice — peak memory of ~2× the file per request, multiplied by
   concurrent uploads ([docs/issues/010](../issues/010-upload-limit-is-checked-after-buffering.md)).
-  The cap now bounds disk, which is what makes a 500 MB cap safe (Khaled's requirement: whole
+  The cap now bounds disk, which is what makes a 300 MB cap safe (Khaled's requirement: whole
   scanned books). ⚠ The cap lives in **three** places that must move together — the config
   default, the live `.env`, and nginx's `client_max_body_size`.
 - *Queue capacity is reserved in the same transaction as the row.* `create_ingestion_job` takes a

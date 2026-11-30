@@ -1,5 +1,5 @@
 import type { Plugin } from 'vite';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -48,5 +48,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // Playwright specs live in e2e/ and run with `npm run e2e`, not under vitest.
+    exclude: [...configDefaults.exclude, 'e2e/**'],
+    // focusStyles.test.ts reads index.css as raw text; vitest blanks CSS otherwise.
+    css: { include: [/index\.css/] },
   },
 });

@@ -584,15 +584,16 @@ class Settings(BaseSettings):
     # scrape API, tried second.
     crw_api_key: str = ""
 
-    # Upload limits. 500, not 100: this is a private box for Khaled and a
+    # Upload limits. 300, not 100: this is a private box for Khaled and a
     # few friends, and the library holds whole books and long theses — a
-    # scanned textbook is routinely 200 MB+. The number is safe to be
+    # scanned textbook is routinely 200 MB+. (Was 500; lowered 2026-11 to
+    # bound the disk and worker time one upload can take.) The number is safe to be
     # generous with because the upload is streamed to disk in 1 MB chunks
     # with the count checked as it goes (docs/issues/010), so the cap
     # bounds disk, not API-worker memory. ⚠ nginx enforces its own copy
     # (client_max_body_size in backend/nginx/9xaipal.conf); raise both or
     # the browser sees nginx's bare 413 page before this value matters.
-    max_upload_size_mb: int = 500
+    max_upload_size_mb: int = 300
     # Hard ceiling on ingestion jobs that are queued or in progress at once
     # (see app/services/ingestion.py::create_ingestion_job) — Celery runs
     # this box's extraction pipeline at --concurrency=1, so this is what
@@ -630,6 +631,16 @@ class Settings(BaseSettings):
     # Per-client-IP request ceiling across all /api routes. Generous enough for
     # the UI's polling, low enough to blunt scripted abuse. 0 disables.
     rate_limit_per_minute: int = 300
+    # Direct peers allowed to tell us the real client address (X-Real-IP /
+    # X-Forwarded-For): loopback, and the docker bridge range, where nginx's
+    # connection arrives from the network gateway. See app/core/client_ip.py.
+    trusted_proxy_cidrs: str = "127.0.0.0/8,::1/128,172.16.0.0/12"
+    # Fair sharing of the global LLM slots (app/api/deps.py::ask_slot). One
+    # user may have this many heavy LLM requests (ask, notes, study chat)
+    # running at once, and a request that cannot get a global slot within the
+    # timeout is answered "busy, try again" instead of waiting forever.
+    ask_max_inflight_per_user: int = 1
+    ask_acquire_timeout_s: float = 60.0
 
     @property
     def cors_origin_list(self) -> list[str]:

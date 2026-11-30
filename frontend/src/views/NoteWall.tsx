@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import { StickyNote } from './StickyNote';
 import type { Sticky, StickyColor } from '../api';
@@ -33,7 +33,9 @@ export function NoteWall({
   onCreate,
   onSave,
   onDelete,
+  ref,
 }: {
+  ref?: Ref<HTMLElement>;
   notes: Sticky[];
   onCreate: () => void;
   onSave: (id: string, patch: { body?: string; color?: StickyColor; pinned?: boolean }) => void;
@@ -64,7 +66,7 @@ export function NoteWall({
   const byAssistant = notes.filter((n) => n.origin === 'assistant').length;
 
   return (
-    <section className="wall">
+    <section className="wall" ref={ref} tabIndex={-1}>
       <header className="wall-head">
         <div className="wall-head-title">
           <h2>Notes</h2>

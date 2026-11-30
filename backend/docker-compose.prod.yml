@@ -78,6 +78,194 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "5"
 
+# Everything the two ingest workers have in common. Both run the SAME image
+# (9xaipal-worker:mineru), which only celery_worker builds: one build, one
+# export, one copy on disk. celery_worker_light just reuses it.
+x-ingest-worker: &ingest-worker
+  logging: *default-logging
+  # 2 on a 6-core / 11 GB box: each extraction runs its own MinerU server
+  # (~2-3 GB, ~3 cores); a third would starve the API and risk OOM.
+  command: sh -c 'python -m app.extraction.arabic_capability && exec celery -A app.core.celery_app worker --loglevel=info -Q ingest --hostname=celery@%h --concurrency=2'
+  environment: &worker-environment
+    WORKER_ROLE: ingest
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: 5432
+    POSTGRES_DB: ${POSTGRES_DB:-9xaipal}
+    POSTGRES_USER: ${POSTGRES_USER:-9xaipal}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    REDIS_URL: redis://redis:6379/0
+    QUERY_EMBEDDING_TIMEOUT_S: ${QUERY_EMBEDDING_TIMEOUT_S:-8}
+    BULK_EMBEDDING_MAX_INFLIGHT: ${BULK_EMBEDDING_MAX_INFLIGHT:-1}
+    BULK_EMBEDDING_BATCH_SIZE: ${BULK_EMBEDDING_BATCH_SIZE:-4}
+    BULK_EMBEDDING_SEMAPHORE_TTL_S: ${BULK_EMBEDDING_SEMAPHORE_TTL_S:-360}
+    TRACE_ENABLED: ${TRACE_ENABLED:-false}
+    TRACE_MAX_TEXT_CHARS: ${TRACE_MAX_TEXT_CHARS:-8000}
+    PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006/v1/traces
+    PHOENIX_API_KEY: ${PHOENIX_API_KEY:-}
+     # ── AI: chat/vision on Ollama Cloud, embeddings on this host's Ollama ──
+    OLLAMA_BASE_URL: https://ollama.com
+    OLLAMA_API_KEY: ${OLLAMA_API_KEY:?set OLLAMA_API_KEY in .env}
+     # "auto", not a pin: a pin means exactly one backend with NO
+     # fallback (see app/llm/resolver.py), which would defeat the chat
+     # cascade the moment a second provider key is added here. "auto"
+     # still puts Ollama first — it's the only one configured today —
+     # but now a real Ollama failure falls through instead of 503ing.
+    LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+     # Cloud LLM cascade backstops, tried in CLOUD_PROVIDER_ORDER only
+     # after Ollama itself has failed (see app/llm/resolver.py). Every one
+     # is optional and empty by default — but it has to be listed HERE to
+     # exist inside the container at all. A key set in .env and not named
+     # in this block is silently invisible to the app: that is exactly how
+     # three working NVIDIA keys sat in .env doing nothing, leaving the
+     # cascade with no backstop the moment Ollama went down.
+     #
+     # NVIDIA_API_KEY is comma-separated like OLLAMA_API_KEY — each key is
+     # its own 40 RPM budget, throttled per key in resolver.py.
+    NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+    NVIDIA_CHAT_MODEL: ${NVIDIA_CHAT_MODEL:-meta/muse-glimmer-30b}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    XAI_API_KEY: ${XAI_API_KEY:-}
+    DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+     # Embeddings: this Ollama Cloud key has chat+vision only, so pin
+     # embeddings to the Ollama installed directly on this host.
+    EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-custom}
+    EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://host.docker.internal:11434/v1}
+    CHAT_MODEL: ${CHAT_MODEL:-gemma4:31b}
+    VLM_MODEL: ${VLM_MODEL:-gemma4:31b}
+    GENERATE_FIGURE_DESCRIPTIONS: ${GENERATE_FIGURE_DESCRIPTIONS:-false}
+    EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+    EMBEDDING_MAX_CONCURRENCY: ${EMBEDDING_MAX_CONCURRENCY:-2}
+    VECTOR_DIMENSION: ${VECTOR_DIMENSION:-1024}
+    EMBED_MAX_CHARS: ${EMBED_MAX_CHARS:-3000}
+    OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
+    CLASSIFIER_MODEL: ${CLASSIFIER_MODEL:-}
+    CHAT_NUM_PREDICT: ${CHAT_NUM_PREDICT:-0}
+     # ── Extraction: local MinerU (this box has the CPU/RAM for it) ─────
+    EXTRACTOR_PROVIDER: mineru
+    INGEST_PROFILE: ${INGEST_PROFILE:-full}
+    ALLOW_PYMUPDF_FALLBACK: ${ALLOW_PYMUPDF_FALLBACK:-true}
+    # Extract large documents in page-range batches so peak RAM stays
+     # bounded regardless of length. 0 disables batching.
+    MINERU_PAGE_BATCH_SIZE: ${MINERU_PAGE_BATCH_SIZE:-8}
+    # Shared always-on MinerU server (standalone project "mineru-shared", network mineru_9xaipal).
+    # Set MINERU_API_URL= (empty) in .env to switch it off; unreachable => old per-extraction local server.
+    MINERU_API_URL: ${MINERU_API_URL-http://mineru-shared:8000}
+    ARABIC_OCR_ENABLED: ${ARABIC_OCR_ENABLED:-true}
+    ARABIC_PROCESSING_PAUSED: ${ARABIC_PROCESSING_PAUSED:-true}
+    ARABIC_HANDWRITTEN_OCR_ENABLED: ${ARABIC_HANDWRITTEN_OCR_ENABLED:-true}
+    ARABIC_ROUTER_MODEL: ${ARABIC_ROUTER_MODEL:-qwen3-vl:4b-instruct}
+    ARABIC_ROUTER_BASE_URL: http://host.docker.internal:11434
+    GEMINI_API_KEYS: ${GEMINI_API_KEYS:-}
+    MODELGATEWAY_API_KEY: ${MODELGATEWAY_API_KEY:-}
+    MODELGATEWAY_BASE_URL: ${MODELGATEWAY_BASE_URL:-https://www.modelgateway.co}
+    ARABIC_GATEWAY_PRINTED_MODEL: ${ARABIC_GATEWAY_PRINTED_MODEL:-gemini-3.8-flash}
+    ARABIC_GATEWAY_HANDWRITTEN_MODEL: ${ARABIC_GATEWAY_HANDWRITTEN_MODEL:-gemini-3.1-pro}
+    ARABIC_GEMINI_PRINTED_MODEL: ${ARABIC_GEMINI_PRINTED_MODEL:-gemini-3.7-flash}
+    ARABIC_GEMINI_PRINTED_THINKING_LEVEL: ${ARABIC_GEMINI_PRINTED_THINKING_LEVEL:-low}
+    ARABIC_GEMINI_TIMEOUT_SECONDS: ${ARABIC_GEMINI_TIMEOUT_SECONDS:-120}
+    ARABIC_GEMINI_RETRY_AFTER_MAX_SECONDS: ${ARABIC_GEMINI_RETRY_AFTER_MAX_SECONDS:-10}
+    ARABIC_GEMINI_HANDWRITTEN_MODEL: ${ARABIC_GEMINI_HANDWRITTEN_MODEL:-gemini-3.1-pro-preview}
+    ARABIC_GEMINI_SEND_THINKING_CONFIG: ${ARABIC_GEMINI_SEND_THINKING_CONFIG:-true}
+    ARABIC_GEMINI_SEND_MEDIA_RESOLUTION: ${ARABIC_GEMINI_SEND_MEDIA_RESOLUTION:-true}
+    ARABIC_GEMINI_GATEWAY_BATCH_PAGES: ${ARABIC_GEMINI_GATEWAY_BATCH_PAGES:-1}
+    ARABIC_GEMINI_GATEWAY_MAX_WAIT_SECONDS: ${ARABIC_GEMINI_GATEWAY_MAX_WAIT_SECONDS:-120}
+    ARABIC_GEMMA_FALLBACK_MODEL: ${ARABIC_GEMMA_FALLBACK_MODEL:-gemma4:31b-cloud}
+    ARABIC_GEMMA_BASE_URL: ${ARABIC_GEMMA_BASE_URL:-https://ollama.com}
+    ARABIC_GEMMA_API_KEYS: ${OLLAMA_API_KEY:?set OLLAMA_API_KEY in .env}
+    ARABIC_OCR_DPI: ${ARABIC_OCR_DPI:-200}
+    ARABIC_GEMINI_MEDIA_RESOLUTION: ${ARABIC_GEMINI_MEDIA_RESOLUTION:-HIGH}
+    ARABIC_OCR_SINGLE_REQUEST_MAX_PAGES: ${ARABIC_OCR_SINGLE_REQUEST_MAX_PAGES:-4}
+    ARABIC_OCR_BATCH_PAGES: ${ARABIC_OCR_BATCH_PAGES:-4}
+    ARABIC_OCR_MAX_OUTPUT_TOKENS: ${ARABIC_OCR_MAX_OUTPUT_TOKENS:-32768}
+    ARABIC_MIN_BODY_CHAR_COUNT: ${ARABIC_MIN_BODY_CHAR_COUNT:-20}
+    ARABIC_MIN_BODY_LETTER_SHARE: ${ARABIC_MIN_BODY_LETTER_SHARE:-0.10}
+    ARABIC_CLASSIFIER_OUTAGE_ENGLISH_PAGE_SHARE: ${ARABIC_CLASSIFIER_OUTAGE_ENGLISH_PAGE_SHARE:-0.80}
+    ARABIC_CLASSIFIER_CONFIDENCE_MIN: ${ARABIC_CLASSIFIER_CONFIDENCE_MIN:-0.80}
+    ARABIC_HANDWRITTEN_CONFIDENCE_MIN: ${ARABIC_HANDWRITTEN_CONFIDENCE_MIN:-0.97}
+    ARABIC_CLASSIFIER_BATCH_PAGES: ${ARABIC_CLASSIFIER_BATCH_PAGES:-2}
+     # Web search cascade: tavily -> linkup -> exa -> serpapi ->
+     # duckduckgo, first configured one that answers wins (see
+     # app/search/web.py). Query strings reach whichever provider actually
+     # serves the call — see config.py's note. duckduckgo needs no key
+     # and is always eligible, so this box always has web search even if
+     # every paid key above is empty.
+    WEB_SEARCH_PROVIDER: ${WEB_SEARCH_PROVIDER:-auto}
+    TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+    CLOUDFLARE_AI_ACCOUNTS: ${CLOUDFLARE_AI_ACCOUNTS:-}
+    CLOUDFLARE_IMAGE_MODELS: ${CLOUDFLARE_IMAGE_MODELS:-}
+    LINKUP_API_KEY: ${LINKUP_API_KEY:-}
+    EXA_API_KEY: ${EXA_API_KEY:-}
+    SERPAPI_API_KEY: ${SERPAPI_API_KEY:-}
+    # Managed scrape APIs fronting article-import fetch (see
+    # app/services/article_extraction.py) — same "third-party network
+    # egress for one URL, nothing else leaves" shape as the web-search
+    # keys just above.
+    FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
+    CRW_API_KEY: ${CRW_API_KEY:-}
+    STORAGE_ROOT: /data/storage
+    MAX_QUEUED_JOBS_PER_USER: ${MAX_QUEUED_JOBS_PER_USER:-5}
+    STALLED_JOB_MINUTES: ${STALLED_JOB_MINUTES:-45}
+    ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+    ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    ALERT_MAX_EMAILS_PER_DAY: ${ALERT_MAX_EMAILS_PER_DAY:-20}
+    ALERT_REPEAT_WINDOW_MINUTES: ${ALERT_REPEAT_WINDOW_MINUTES:-60}
+    DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+    DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-15}
+  volumes:
+     - ./app/storage:/data/storage
+     - ./app:/app/app:ro
+  extra_hosts:
+     # Ollama runs on the host, not in this compose network.
+     - "host.docker.internal:host-gateway"
+  networks:
+    - default
+    - mineru_9xaipal
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  # `celery inspect ping` round-trips through the broker (Redis), not just
+  # a process-alive check — it answers even under a busy --concurrency=1
+  # extraction as long as the worker's control-plane thread is genuinely
+  # responsive, and only THAT is what autoheal restarts on. `restart:
+  # unless-stopped` alone only catches an exited process; a hung-but-still-
+  # running worker (deadlock, a stuck connection) would otherwise sit
+  # silently dead-in-place forever with nothing watching it.
+  healthcheck:
+    test: ["CMD-SHELL", "celery -A app.core.celery_app inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q OK"]
+    interval: 30s
+    timeout: 15s
+    retries: 3
+    start_period: 30s
+  restart: unless-stopped
+  labels:
+    autoheal: "true"
+  # Headroom for MinerU extraction on a book-length PDF while leaving
+  # enough of the box's 11GB total for postgres/redis/api/autoheal/OS/host
+  # Ollama, plus whatever else shares the box (a portfolio site, another
+  # small app). There is no swap on this box, so a real overrun hits this
+  # limit hard, by design: it OOM-kills only this one container, which then
+  # auto-restarts (see the healthcheck note above), instead of the box
+  # coming under memory pressure everywhere at once. Raise if extraction of
+  # large books gets OOM-killed under real multi-user load; lower if other
+  # services feel starved.
+  #
+  # 7G, not 6: raised after a 58-page paper (DeepSeek-V4) to give long-paper
+  # MinerU extraction headroom. With the light worker's default 2G cap,
+  # ~2G of the box's 11G remains for postgres/redis/api/autoheal/OS and
+  # whatever else shares it; memory limits are ceilings, not reservations. Overridable
+  # per box with WORKER_MEM_LIMIT for anywhere with a different budget.
+  deploy:
+    resources:
+      limits:
+        memory: ${WORKER_MEM_LIMIT:-7G}
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -148,7 +336,9 @@ services:
   # for real local extraction (full table/equation/figure fidelity), same as
   # local dev.
   # ------------------------------------------------------------------
-  celery_worker: &ingest-worker
+  celery_worker:
+    <<: *ingest-worker
+    image: 9xaipal-worker:mineru
     build:
       context: .
       dockerfile: Dockerfile.mineru
@@ -158,190 +348,19 @@ services:
       # likely to hit rate limits).
       secrets:
         - hf_token
+      # Records which inputs this image was built from, so deploy-once.sh can
+      # tell whether a deploy needs a rebuild at all. A label is image
+      # metadata, not a layer: it never invalidates the build cache.
+      labels:
+        worker.inputs-hash: ${WORKER_INPUTS_HASH:-}
     container_name: 9xaipal-celery-worker
-    logging: *default-logging
-    # 2 on a 6-core / 11 GB box: each extraction runs its own MinerU server
-    # (~2-3 GB, ~3 cores); a third would starve the API and risk OOM.
-    command: sh -c 'python -m app.extraction.arabic_capability && exec celery -A app.core.celery_app worker --loglevel=info -Q ingest --hostname=celery@%h --concurrency=2'
-    environment: &worker-environment
-      WORKER_ROLE: ingest
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: 5432
-      POSTGRES_DB: ${POSTGRES_DB:-9xaipal}
-      POSTGRES_USER: ${POSTGRES_USER:-9xaipal}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      REDIS_URL: redis://redis:6379/0
-      QUERY_EMBEDDING_TIMEOUT_S: ${QUERY_EMBEDDING_TIMEOUT_S:-8}
-      BULK_EMBEDDING_MAX_INFLIGHT: ${BULK_EMBEDDING_MAX_INFLIGHT:-1}
-      BULK_EMBEDDING_BATCH_SIZE: ${BULK_EMBEDDING_BATCH_SIZE:-4}
-      BULK_EMBEDDING_SEMAPHORE_TTL_S: ${BULK_EMBEDDING_SEMAPHORE_TTL_S:-360}
-      TRACE_ENABLED: ${TRACE_ENABLED:-false}
-      TRACE_MAX_TEXT_CHARS: ${TRACE_MAX_TEXT_CHARS:-8000}
-      PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006/v1/traces
-      PHOENIX_API_KEY: ${PHOENIX_API_KEY:-}
-       # ── AI: chat/vision on Ollama Cloud, embeddings on this host's Ollama ──
-      OLLAMA_BASE_URL: https://ollama.com
-      OLLAMA_API_KEY: ${OLLAMA_API_KEY:?set OLLAMA_API_KEY in .env}
-       # "auto", not a pin: a pin means exactly one backend with NO
-       # fallback (see app/llm/resolver.py), which would defeat the chat
-       # cascade the moment a second provider key is added here. "auto"
-       # still puts Ollama first — it's the only one configured today —
-       # but now a real Ollama failure falls through instead of 503ing.
-      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
-       # Cloud LLM cascade backstops, tried in CLOUD_PROVIDER_ORDER only
-       # after Ollama itself has failed (see app/llm/resolver.py). Every one
-       # is optional and empty by default — but it has to be listed HERE to
-       # exist inside the container at all. A key set in .env and not named
-       # in this block is silently invisible to the app: that is exactly how
-       # three working NVIDIA keys sat in .env doing nothing, leaving the
-       # cascade with no backstop the moment Ollama went down.
-       #
-       # NVIDIA_API_KEY is comma-separated like OLLAMA_API_KEY — each key is
-       # its own 40 RPM budget, throttled per key in resolver.py.
-      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
-      NVIDIA_CHAT_MODEL: ${NVIDIA_CHAT_MODEL:-meta/muse-glimmer-30b}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      XAI_API_KEY: ${XAI_API_KEY:-}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-       # Embeddings: this Ollama Cloud key has chat+vision only, so pin
-       # embeddings to the Ollama installed directly on this host.
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-custom}
-      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://host.docker.internal:11434/v1}
-      CHAT_MODEL: ${CHAT_MODEL:-gemma4:31b}
-      VLM_MODEL: ${VLM_MODEL:-gemma4:31b}
-      GENERATE_FIGURE_DESCRIPTIONS: ${GENERATE_FIGURE_DESCRIPTIONS:-false}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embedding:0.6b}
-      EMBEDDING_MAX_CONCURRENCY: ${EMBEDDING_MAX_CONCURRENCY:-2}
-      VECTOR_DIMENSION: ${VECTOR_DIMENSION:-1024}
-      EMBED_MAX_CHARS: ${EMBED_MAX_CHARS:-3000}
-      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
-      CLASSIFIER_MODEL: ${CLASSIFIER_MODEL:-}
-      CHAT_NUM_PREDICT: ${CHAT_NUM_PREDICT:-0}
-       # ── Extraction: local MinerU (this box has the CPU/RAM for it) ─────
-      EXTRACTOR_PROVIDER: mineru
-      INGEST_PROFILE: ${INGEST_PROFILE:-full}
-      ALLOW_PYMUPDF_FALLBACK: ${ALLOW_PYMUPDF_FALLBACK:-true}
-      # Extract large documents in page-range batches so peak RAM stays
-       # bounded regardless of length. 0 disables batching.
-      MINERU_PAGE_BATCH_SIZE: ${MINERU_PAGE_BATCH_SIZE:-8}
-      ARABIC_OCR_ENABLED: ${ARABIC_OCR_ENABLED:-true}
-      ARABIC_PROCESSING_PAUSED: ${ARABIC_PROCESSING_PAUSED:-true}
-      ARABIC_HANDWRITTEN_OCR_ENABLED: ${ARABIC_HANDWRITTEN_OCR_ENABLED:-true}
-      ARABIC_ROUTER_MODEL: ${ARABIC_ROUTER_MODEL:-qwen3-vl:4b-instruct}
-      ARABIC_ROUTER_BASE_URL: http://host.docker.internal:11434
-      GEMINI_API_KEYS: ${GEMINI_API_KEYS:-}
-      MODELGATEWAY_API_KEY: ${MODELGATEWAY_API_KEY:-}
-      MODELGATEWAY_BASE_URL: ${MODELGATEWAY_BASE_URL:-https://www.modelgateway.co}
-      ARABIC_GATEWAY_PRINTED_MODEL: ${ARABIC_GATEWAY_PRINTED_MODEL:-gemini-3.8-flash}
-      ARABIC_GATEWAY_HANDWRITTEN_MODEL: ${ARABIC_GATEWAY_HANDWRITTEN_MODEL:-gemini-3.1-pro}
-      ARABIC_GEMINI_PRINTED_MODEL: ${ARABIC_GEMINI_PRINTED_MODEL:-gemini-3.7-flash}
-      ARABIC_GEMINI_PRINTED_THINKING_LEVEL: ${ARABIC_GEMINI_PRINTED_THINKING_LEVEL:-low}
-      ARABIC_GEMINI_TIMEOUT_SECONDS: ${ARABIC_GEMINI_TIMEOUT_SECONDS:-120}
-      ARABIC_GEMINI_RETRY_AFTER_MAX_SECONDS: ${ARABIC_GEMINI_RETRY_AFTER_MAX_SECONDS:-10}
-      ARABIC_GEMINI_HANDWRITTEN_MODEL: ${ARABIC_GEMINI_HANDWRITTEN_MODEL:-gemini-3.1-pro-preview}
-      ARABIC_GEMINI_SEND_THINKING_CONFIG: ${ARABIC_GEMINI_SEND_THINKING_CONFIG:-true}
-      ARABIC_GEMINI_SEND_MEDIA_RESOLUTION: ${ARABIC_GEMINI_SEND_MEDIA_RESOLUTION:-true}
-      ARABIC_GEMINI_GATEWAY_BATCH_PAGES: ${ARABIC_GEMINI_GATEWAY_BATCH_PAGES:-1}
-      ARABIC_GEMINI_GATEWAY_MAX_WAIT_SECONDS: ${ARABIC_GEMINI_GATEWAY_MAX_WAIT_SECONDS:-120}
-      ARABIC_GEMMA_FALLBACK_MODEL: ${ARABIC_GEMMA_FALLBACK_MODEL:-gemma4:31b-cloud}
-      ARABIC_GEMMA_BASE_URL: ${ARABIC_GEMMA_BASE_URL:-https://ollama.com}
-      ARABIC_GEMMA_API_KEYS: ${OLLAMA_API_KEY:?set OLLAMA_API_KEY in .env}
-      ARABIC_OCR_DPI: ${ARABIC_OCR_DPI:-200}
-      ARABIC_GEMINI_MEDIA_RESOLUTION: ${ARABIC_GEMINI_MEDIA_RESOLUTION:-HIGH}
-      ARABIC_OCR_SINGLE_REQUEST_MAX_PAGES: ${ARABIC_OCR_SINGLE_REQUEST_MAX_PAGES:-4}
-      ARABIC_OCR_BATCH_PAGES: ${ARABIC_OCR_BATCH_PAGES:-4}
-      ARABIC_OCR_MAX_OUTPUT_TOKENS: ${ARABIC_OCR_MAX_OUTPUT_TOKENS:-32768}
-      ARABIC_MIN_BODY_CHAR_COUNT: ${ARABIC_MIN_BODY_CHAR_COUNT:-20}
-      ARABIC_MIN_BODY_LETTER_SHARE: ${ARABIC_MIN_BODY_LETTER_SHARE:-0.10}
-      ARABIC_CLASSIFIER_OUTAGE_ENGLISH_PAGE_SHARE: ${ARABIC_CLASSIFIER_OUTAGE_ENGLISH_PAGE_SHARE:-0.80}
-      ARABIC_CLASSIFIER_CONFIDENCE_MIN: ${ARABIC_CLASSIFIER_CONFIDENCE_MIN:-0.80}
-      ARABIC_HANDWRITTEN_CONFIDENCE_MIN: ${ARABIC_HANDWRITTEN_CONFIDENCE_MIN:-0.97}
-      ARABIC_CLASSIFIER_BATCH_PAGES: ${ARABIC_CLASSIFIER_BATCH_PAGES:-2}
-       # Web search cascade: tavily -> linkup -> exa -> serpapi ->
-       # duckduckgo, first configured one that answers wins (see
-       # app/search/web.py). Query strings reach whichever provider actually
-       # serves the call — see config.py's note. duckduckgo needs no key
-       # and is always eligible, so this box always has web search even if
-       # every paid key above is empty.
-      WEB_SEARCH_PROVIDER: ${WEB_SEARCH_PROVIDER:-auto}
-      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
-      CLOUDFLARE_AI_ACCOUNTS: ${CLOUDFLARE_AI_ACCOUNTS:-}
-      CLOUDFLARE_IMAGE_MODELS: ${CLOUDFLARE_IMAGE_MODELS:-}
-      LINKUP_API_KEY: ${LINKUP_API_KEY:-}
-      EXA_API_KEY: ${EXA_API_KEY:-}
-      SERPAPI_API_KEY: ${SERPAPI_API_KEY:-}
-      # Managed scrape APIs fronting article-import fetch (see
-      # app/services/article_extraction.py) — same "third-party network
-      # egress for one URL, nothing else leaves" shape as the web-search
-      # keys just above.
-      FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
-      CRW_API_KEY: ${CRW_API_KEY:-}
-      STORAGE_ROOT: /data/storage
-      MAX_QUEUED_JOBS_PER_USER: ${MAX_QUEUED_JOBS_PER_USER:-5}
-      STALLED_JOB_MINUTES: ${STALLED_JOB_MINUTES:-45}
-      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
-      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      ALERT_MAX_EMAILS_PER_DAY: ${ALERT_MAX_EMAILS_PER_DAY:-20}
-      ALERT_REPEAT_WINDOW_MINUTES: ${ALERT_REPEAT_WINDOW_MINUTES:-60}
-      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
-      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-15}
-    volumes:
-       - ./app/storage:/data/storage
-       - ./app:/app/app:ro
-    extra_hosts:
-       # Ollama runs on the host, not in this compose network.
-       - "host.docker.internal:host-gateway"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    # `celery inspect ping` round-trips through the broker (Redis), not just
-    # a process-alive check — it answers even under a busy --concurrency=1
-    # extraction as long as the worker's control-plane thread is genuinely
-    # responsive, and only THAT is what autoheal restarts on. `restart:
-    # unless-stopped` alone only catches an exited process; a hung-but-still-
-    # running worker (deadlock, a stuck connection) would otherwise sit
-    # silently dead-in-place forever with nothing watching it.
-    healthcheck:
-      test: ["CMD-SHELL", "celery -A app.core.celery_app inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q OK"]
-      interval: 30s
-      timeout: 15s
-      retries: 3
-      start_period: 30s
-    restart: unless-stopped
-    labels:
-      autoheal: "true"
-    # Headroom for MinerU extraction on a book-length PDF while leaving
-    # enough of the box's 11GB total for postgres/redis/api/autoheal/OS/host
-    # Ollama, plus whatever else shares the box (a portfolio site, another
-    # small app). There is no swap on this box, so a real overrun hits this
-    # limit hard, by design: it OOM-kills only this one container, which then
-    # auto-restarts (see the healthcheck note above), instead of the box
-    # coming under memory pressure everywhere at once. Raise if extraction of
-    # large books gets OOM-killed under real multi-user load; lower if other
-    # services feel starved.
-    #
-    # 7G, not 6: raised after a 58-page paper (DeepSeek-V4) to give long-paper
-    # MinerU extraction headroom. With the light worker's default 2G cap,
-    # ~2G of the box's 11G remains for postgres/redis/api/autoheal/OS and
-    # whatever else shares it; memory limits are ceilings, not reservations. Overridable
-    # per box with WORKER_MEM_LIMIT for anywhere with a different budget.
-    deploy:
-      resources:
-        limits:
-          memory: ${WORKER_MEM_LIMIT:-7G}
 
   # Shares the ingest worker's image, environment, storage and network.
   # "celery" is the light/default queue, retained to drain the old backlog.
   # Embedded beat: keep exactly one light-worker replica to avoid duplicate schedules.
   celery_worker_light:
     <<: *ingest-worker
+    image: 9xaipal-worker:mineru
     container_name: 9xaipal-celery-worker-light
     environment:
       <<: *worker-environment
@@ -520,7 +539,7 @@ services:
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_ALLOWED_HOSTNAMES: ${TURNSTILE_ALLOWED_HOSTNAMES:-9xaipal.kl1.site,localhost}
-      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-500}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-300}
       # Capacity: signup is open (no invite code — removed 2026-09-01), so
       # this is what actually protects a single box with no autoscaling from
       # a burst of new signups/uploads all arriving at once (app/core/
@@ -551,6 +570,15 @@ services:
     restart: unless-stopped
     labels:
       autoheal: "true"
+    # A ceiling, not a reservation. Normal use is ~0.4 GB for the two uvicorn
+    # workers together; 3G is ~8x that, so a legitimate burst never gets near
+    # it, while a runaway request (a crafted PDF, a huge payload) is OOM-killed
+    # in THIS container (which restarts) instead of starving postgres, redis
+    # and the workers on the shared 11 GB box. Override with API_MEM_LIMIT.
+    deploy:
+      resources:
+        limits:
+          memory: ${API_MEM_LIMIT:-3G}
 
   # Watchdog: restarts any container labeled autoheal=true whose healthcheck
   # turns "unhealthy". `restart: unless-stopped` only fires when a process
@@ -558,20 +586,35 @@ services:
   # is still running but hung/not responding. Needs the Docker socket to
   # issue the restarts.
   autoheal:
-    image: willfarrell/autoheal:latest
+    # Pinned by digest to the build already running (the `latest` built 2026-08-26;
+    # no release tag matches it, and 1.2.0 would be a downgrade). Bump on purpose.
+    image: willfarrell/autoheal@sha256:9f7e586dc0c567c8020070424b991afb09fa6f596b7ba3e30266aa6d0f5c7e12
     container_name: 9xaipal-autoheal
     logging: *default-logging
     environment:
+      # Opt-in: only containers labeled autoheal=true are touched. Never
+      # set this to `all` — the box also runs other apps' containers.
       AUTOHEAL_CONTAINER_LABEL: autoheal
       AUTOHEAL_INTERVAL: 15
       AUTOHEAL_START_PERIOD: 30
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      # :ro is defence in depth only (it does not stop API calls over the
+      # socket); the opt-in label above is what limits what it can restart.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 64M
 
 volumes:
   9xaipal_postgres_data:
   9xaipal_redis_data:
+
+networks:
+  # One network per app: the workers reach only the shared MinerU server, not SignalAct.
+  mineru_9xaipal:
+    external: true
 
 # Build-time secrets — reach a RUN step's /run/secrets/<id> only for the
 # duration of that step, never an image layer. See celery_worker's build

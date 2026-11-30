@@ -14,6 +14,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from app.core.client_ip import client_ip
+
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Attach standard hardening headers to every response.
@@ -52,7 +54,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if self.limit <= 0 or not request.url.path.startswith("/api/"):
             return await call_next(request)
 
-        ip = request.client.host if request.client else "unknown"
+        ip = client_ip(request)
         now = time.monotonic()
         window_start, count = self._hits.get(ip, (now, 0))
         if now - window_start >= 60.0:

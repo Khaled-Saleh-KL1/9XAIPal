@@ -97,3 +97,7 @@ backend/frontend-dist/
 
 # Local-only root pyproject.toml (not part of the app; backend/pyproject.toml stays tracked)
 /pyproject.toml
+
+# Playwright
+frontend/test-results/
+frontend/playwright-report/

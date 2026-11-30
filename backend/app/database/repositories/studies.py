@@ -217,6 +217,14 @@ async def list_conversations(
     return [dict(r) for r in result.mappings().all()]
 
 
+async def delete_turn(session: AsyncSession, turn_id: UUID, user_id: UUID) -> None:
+    """Remove one turn (used when a question was refused before any answer)."""
+    await session.execute(
+        text("DELETE FROM conversation_turns WHERE id = :id AND user_id = :user_id"),
+        {"id": turn_id, "user_id": user_id},
+    )
+
+
 async def add_turn(
     session: AsyncSession,
     *,

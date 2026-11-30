@@ -1,8 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Paper } from '../types';
 import { ArticleReader } from './ArticleReader';
 import { BookReadingView } from './BookReadingView';
 import { getPaper, type PaperMeta } from '../api';
+import { useScreenRegion } from '../keyboard/hooks';
+
+function ReaderOpening() {
+  const ref = useRef<HTMLDivElement>(null);
+  useScreenRegion('reader', ref, { placeholder: true });
+  return (
+    <div className="reader-root" ref={ref} tabIndex={-1}>
+      <div className="reader-notice">Opening…</div>
+    </div>
+  );
+}
 
 /**
  * Picks the reader for a document.
@@ -62,11 +73,7 @@ export function ReadingView({
   }, [paperId]);
 
   if (!meta && !failed) {
-    return (
-      <div className="reader-root">
-        <div className="reader-notice">Opening…</div>
-      </div>
-    );
+    return <ReaderOpening />;
   }
 
   if (meta?.doc_kind === 'book') {

@@ -5,6 +5,7 @@ import { getRawFileUrl } from '../api';
 import { IconSearch, IconDoc } from '../components/Icons';
 import { displayTitle } from '../lib/titles';
 import { Pressable, calm, gentle, reducedMotionFade, useFocusTrap } from '../motion';
+import { restoreFocus } from '../motion/useFocusTrap';
 
 interface Props {
   papers: PaperMeta[];
@@ -18,10 +19,13 @@ export function RawFilesPanel({ papers, open, onClose, onOpenPdf }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  // The panel is gone by onExitComplete, so remember it while it is open.
+  const closingPanel = useRef<HTMLDivElement | null>(null);
   const reducedMotion = useReducedMotion();
   useLayoutEffect(() => {
     if (open) {
       returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      closingPanel.current = panelRef.current;
     }
   }, [open]);
   const handleKeyDown = useFocusTrap({
@@ -52,7 +56,7 @@ export function RawFilesPanel({ papers, open, onClose, onOpenPdf }: Props) {
   }, [rawPapers, query]);
 
   return (
-    <AnimatePresence onExitComplete={() => returnFocusRef.current?.focus()}>
+    <AnimatePresence onExitComplete={() => restoreFocus(returnFocusRef.current, closingPanel.current)}>
       {open && (
     <m.div
       key="raw-files-panel"
@@ -131,7 +135,6 @@ export function RawFilesPanel({ papers, open, onClose, onOpenPdf }: Props) {
                 background: 'var(--bg-2)',
                 border: '1px solid var(--border)',
                 color: 'var(--fg)',
-                outline: 'none',
               }}
             />
           </div>

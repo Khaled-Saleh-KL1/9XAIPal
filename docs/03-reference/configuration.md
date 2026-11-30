@@ -97,7 +97,7 @@ cloud API; each cloud provider has its own `*_CHAT_MODEL` above.
 | `MINERU_TIMEOUT_SEC` | `14400` (4 h) | Wall clock for one MinerU subprocess. High by default because a 700-page book on CPU takes hours. |
 | `ALLOW_PYMUPDF_FALLBACK` | `false` | `true` degrades to text-only extraction when MinerU is missing, with no OCR, no tables, no math. Default `false` so a missing extractor fails loudly. |
 | `MINERU_PAGE_BATCH_SIZE` | `100` | Compose-only. Extract in page-range batches so peak RAM stays bounded on long books. `0` disables. |
-| `MAX_UPLOAD_SIZE_MB` | `500` | Hard cap on the upload body — generous on purpose: whole books and scanned theses are routinely 200 MB+, and since the upload is streamed (010) the cap bounds disk, not memory. nginx has its own `client_max_body_size`, kept equal in `backend/nginx/9xaipal.conf`; both must move together. |
+| `MAX_UPLOAD_SIZE_MB` | `300` | Hard cap on the upload body — generous on purpose: whole books and scanned theses are routinely 200 MB+, and since the upload is streamed (010) the cap bounds disk, not memory. nginx has its own `client_max_body_size`, kept equal in `backend/nginx/9xaipal.conf`; both must move together. |
 
 ## Arabic document routing and OCR
 
@@ -236,6 +236,8 @@ in the entire existing library. The gate is measured token count.
 | `GUARDRAIL_SKIP_IN_PAPER` | `true` | Skip the topic guardrail while reading a paper: paper Q&A is in-scope by definition, so this removes a model call per question. |
 | `CHAT_NUM_PREDICT` | `0` | Cap on answer length. `0` = uncapped. |
 | `MAX_CONCURRENT_ASKS` | `3` | Concurrent `/ask` per uvicorn worker; protects Ollama from OOM. |
+| `ASK_MAX_INFLIGHT_PER_USER` | `1` | Heavy LLM requests (ask, notes, study chat) one user may run at once; the next gets 429. |
+| `ASK_ACQUIRE_TIMEOUT_S` | `60` | Seconds a request waits for a free LLM slot before answering 503 "busy, try again". |
 
 ## Web search
 
@@ -354,4 +356,4 @@ All values are environment-backed settings. Empty mail addresses or host disable
 | `ALERT_MAX_EMAILS_PER_DAY` | `20` | Atomic immediate-mail cap; summary is exempt |
 | `ALERT_REPEAT_WINDOW_MINUTES` | `60` | Suppression window per normalized task/error fingerprint |
 
-Existing `MAX_QUEUED_INGESTION_JOBS=50`, `MAX_UPLOAD_SIZE_MB=500`, `INGESTION_DISK_REFUSE_PERCENT=90`, `STORAGE_ROOT`, `REDIS_URL` and optional `CELERY_BROKER_URL` remain authoritative. Disk admission projects all expiring upload byte reservations against `INGESTION_DISK_REFUSE_PERCENT`, covering multipart spooling plus original/raw copies. There is no separate `MIN_FREE_DISK_GB` setting. SMTP retries use pending delivery leases; only successful immediate emails spend the daily cap or start repeat suppression. Compose passes queue settings to API/workers and mail settings to workers. Both compose files keep the embedded-beat light worker at exactly one replica. [Operator runbook](../runbooks/queue-reliability.md).
+Existing `MAX_QUEUED_INGESTION_JOBS=50`, `MAX_UPLOAD_SIZE_MB=300`, `INGESTION_DISK_REFUSE_PERCENT=90`, `STORAGE_ROOT`, `REDIS_URL` and optional `CELERY_BROKER_URL` remain authoritative. Disk admission projects all expiring upload byte reservations against `INGESTION_DISK_REFUSE_PERCENT`, covering multipart spooling plus original/raw copies. There is no separate `MIN_FREE_DISK_GB` setting. SMTP retries use pending delivery leases; only successful immediate emails spend the daily cap or start repeat suppression. Compose passes queue settings to API/workers and mail settings to workers. Both compose files keep the embedded-beat light worker at exactly one replica. [Operator runbook](../runbooks/queue-reliability.md).

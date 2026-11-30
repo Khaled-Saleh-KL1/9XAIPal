@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaperMeta } from '../api';
 import { MotionRoot } from '../motion';
+import { __resetFocus } from '../keyboard/focus';
 
 const mocks = vi.hoisted(() => ({
   listPapers: vi.fn(),
@@ -108,6 +109,7 @@ function dropFiles(target: Element, files: File[]) {
 }
 
 beforeEach(() => {
+  __resetFocus();
   vi.clearAllMocks();
   mocks.paperMotionProps.clear();
   mocks.deletePaper.mockResolvedValue(undefined);
@@ -121,6 +123,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  __resetFocus();
   vi.useRealTimers();
   mocks.reducedMotion = false;
 });
@@ -130,6 +133,7 @@ describe('LibraryView motion', () => {
     mocks.listPapers.mockResolvedValue([meta('alpha', 'Alpha paper')]);
     renderLibrary();
     const open = await screen.findByRole('button', { name: 'Open Alpha paper' });
+    expect(screen.getByRole('button', { name: 'Keyboard' })).toBeInTheDocument();
 
     const stage = open.querySelector('.paper-cover-stage');
     expect(stage).not.toBeNull();

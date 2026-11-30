@@ -29,6 +29,7 @@ from typing import Optional
 import httpx
 from fastapi import HTTPException, Request
 
+from app.core.client_ip import client_ip
 from app.core.config import settings
 from app.core.logging import get_logger
 
@@ -64,10 +65,11 @@ async def _siteverify(data: dict) -> dict:
 
 
 def _visitor_ip(request: Request) -> Optional[str]:
-    # nginx overwrites X-Real-IP with the connecting address on every proxied
-    # request, and the API only listens on localhost behind it. Cloudflare uses
-    # the value as an optional extra signal, so absent is fine.
-    return request.headers.get("x-real-ip") or None
+    # The real client address as the rest of the app sees it (X-Real-IP, trusted
+    # only when it comes from our own proxy). Cloudflare takes it as an optional
+    # extra signal, so "unknown" is left out.
+    ip = client_ip(request)
+    return None if not ip or ip == "unknown" else ip
 
 
 async def require_human(

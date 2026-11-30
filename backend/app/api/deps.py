@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.connection import async_session_factory
 from app.core.config import Settings, settings
 from app.core import tracing
+from app.core.client_ip import client_ip
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
@@ -114,7 +115,7 @@ _AUTH_RATE_WINDOW_SECONDS = 60
 async def enforce_auth_rate_limit(request: Request) -> None:
     from app.core.redis import get_redis
 
-    ip = request.client.host if request.client else "unknown"
+    ip = client_ip(request)
     key = f"authrl:{ip}"
     r = get_redis()
     count = await r.incr(key)
@@ -138,30 +139,78 @@ async def enforce_auth_rate_limit(request: Request) -> None:
 # thrashing.
 #
 # Each uvicorn worker gets its own semaphore (with --workers 2 this gives
-# reasonable headroom). Excess requests are queued by the semaphore.
-# Tune via MAX_CONCURRENT_ASKS in the environment / .env.
+# reasonable headroom). A request waits at most ask_acquire_timeout_s for a
+# slot and each user may hold ask_max_inflight_per_user at once (ask_slot).
+# Tune via MAX_CONCURRENT_ASKS, ASK_MAX_INFLIGHT_PER_USER and
+# ASK_ACQUIRE_TIMEOUT_S in the environment / .env.
 # ------------------------------------------------------------------
 import asyncio
-from typing import AsyncIterator
+from contextlib import asynccontextmanager
 
 _max_concurrent_asks = int(os.getenv("MAX_CONCURRENT_ASKS", "3"))
 _ask_semaphore = asyncio.Semaphore(_max_concurrent_asks)
+# user id -> heavy LLM requests currently running or waiting for a slot
+# (per uvicorn worker process, like the semaphore itself).
+_user_inflight: dict[str, int] = {}
 
 
-async def get_ask_limiter() -> AsyncIterator[None]:
-    """FastAPI dependency that limits concurrent /ask executions.
+class AskBusy(HTTPException):
+    """No LLM slot for this request right now: 429 when the user already has
+    their own request running, 503 when the whole pool stayed full."""
+
+    def __init__(self, status_code: int, detail: str, retry_after: int):
+        super().__init__(status_code, detail, headers={"Retry-After": str(retry_after)})
+
+
+@asynccontextmanager
+async def ask_slot(user_id) -> AsyncIterator[None]:
+    """Hold one global LLM slot for `user_id`, fairly.
+
+    Refuses at once when the user is at their own cap, and gives up after
+    `ask_acquire_timeout_s` when the pool is full. Everything is undone in
+    `finally`, so an exception, a cancelled task or a closed stream generator
+    (client disconnect) never leaks a slot.
+    """
+    uid = str(user_id)
+    if _user_inflight.get(uid, 0) >= settings.ask_max_inflight_per_user:
+        raise AskBusy(
+            429,
+            "You already have an answer being written. Wait for it to finish, then try again.",
+            5,
+        )
+    # No await between the check above and this increment, so two requests of
+    # the same user cannot both pass the check.
+    _user_inflight[uid] = _user_inflight.get(uid, 0) + 1
+    try:
+        try:
+            async with asyncio.timeout(settings.ask_acquire_timeout_s):
+                await _ask_semaphore.acquire()
+        except TimeoutError:
+            raise AskBusy(
+                503, "The AI is busy right now. Please try again in a moment.", 10
+            ) from None
+        try:
+            yield
+        finally:
+            _ask_semaphore.release()
+    finally:
+        left = _user_inflight.get(uid, 1) - 1
+        if left > 0:
+            _user_inflight[uid] = left
+        else:
+            _user_inflight.pop(uid, None)
+
+
+async def get_ask_limiter(
+    current_user: dict = Depends(get_current_user),
+) -> AsyncIterator[None]:
+    """FastAPI dependency that limits concurrent /ask executions per user and
+    globally.
 
     Must be a plain async generator (NOT @asynccontextmanager): FastAPI wraps
     the generator into a context manager itself. Decorating it again returns
     an _AsyncGeneratorContextManager that FastAPI then tries to use as an
     async iterator, which raises TypeError at dependency resolution time.
     """
-    async with _ask_semaphore:
+    async with ask_slot(current_user["id"]):
         yield
-
-
-def get_ask_semaphore() -> asyncio.Semaphore:
-    """The shared /ask concurrency limiter, for callers that must hold it
-    beyond the Depends lifecycle (the SSE streaming endpoint acquires it
-    inside its response generator, which runs after dependencies close)."""
-    return _ask_semaphore
