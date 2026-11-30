@@ -28,7 +28,7 @@ describe('catalog', () => {
   it('every scope has a label', () => {
     const scopes = new Set(CATALOG.map((e) => e.scope));
     for (const s of scopes) expect(SCOPE_LABELS[s], s).toBeTruthy();
-    expect(Object.keys(SCOPE_LABELS)).toHaveLength(9);
+    expect(Object.keys(SCOPE_LABELS)).toHaveLength(10);
   });
 
   it('guide copy matches what the app does', () => {

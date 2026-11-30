@@ -53,16 +53,15 @@ test.describe('keyboard-only walkthrough', () => {
     await expectFocusVisible(page);
     expect(await activeName(page)).toBe('Keyboard');
 
-    // 3. Sign in: Enter on "Sign in" opens the sheet; email, Tab, password, Enter.
+    // 3. Sign in: Enter on "Sign in" opens the sign-in page; email, Tab, password, Enter.
     await tabTo(page, 'Sign in');
     await expectFocusVisible(page);
     await page.keyboard.press('Enter');
-    const signIn = page.getByRole('dialog');
-    await expect(signIn).toBeVisible();
-    await expect(page.getByPlaceholder('Email')).toBeFocused();
+    await expect(page.getByRole('heading', { level: 1, name: 'Welcome back' })).toBeVisible();
+    await expect(page.getByLabel('Email')).toBeFocused();
     await page.keyboard.type('reader@example.com');
     await press(page, 'Tab');
-    await expect(page.getByPlaceholder('Password')).toBeFocused();
+    await expect(page.getByLabel('Password', { exact: true })).toBeFocused();
     await page.keyboard.type('correct horse battery');
     await page.keyboard.press('Enter');
     expect(state.signedIn).toBe(true);

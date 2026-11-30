@@ -303,7 +303,9 @@ async function throwForUploadResponse(res: Response, fallback: string): Promise<
   let body: { detail?: string; message?: string; code?: string; queued?: number; limit?: number } | null = null;
   try {
     body = await res.json();
-    if (body?.detail) detail = body.detail;
+    // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
+    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
   } catch {
     // body not JSON or no detail; keep status-only message
   }
@@ -722,7 +724,9 @@ async function downloadExportImpl(
     let detail = `Export failed: ${res.status}`;
     try {
       const body = await res.json();
-      if (body?.detail) detail = body.detail;
+      // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
+    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
     } catch {
       // Keep the status-only message when the response is not JSON.
     }
@@ -971,7 +975,9 @@ async function askNoteStreamImpl(
     let detail = `HTTP ${res.status}`;
     try {
       const body = await res.json();
-      if (body?.detail) detail = body.detail;
+      // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
+    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
     } catch {
       // body not JSON; keep the status-only detail
     }
@@ -1215,7 +1221,9 @@ export async function askPaper(
     let detail = `HTTP ${res.status}`;
     try {
       const body = await res.json();
-      if (body?.detail) detail = body.detail;
+      // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
+    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
     } catch {
       // body not JSON; keep status-only detail
     }
@@ -1281,7 +1289,9 @@ async function askPaperStreamImpl(
     let detail = `HTTP ${res.status}`;
     try {
       const body = await res.json();
-      if (body?.detail) detail = body.detail;
+      // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
+    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
     } catch {
       // body not JSON; keep status-only detail
     }
@@ -1978,7 +1988,9 @@ async function _authError(res: Response, fallback: string): Promise<never> {
   let detail = fallback;
   try {
     const body = await res.json();
-    if (body?.detail) detail = body.detail;
+    // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
+    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
   } catch {
     // non-JSON error body, so fall back to the generic message
   }
@@ -2002,18 +2014,62 @@ export async function getMe(): Promise<MeResponse> {
   return { user: data.user, admitted: data.admitted, queuePosition: data.queue_position ?? null };
 }
 
+export interface AuthConfig {
+  turnstileSiteKey: string | null;
+  /** `firebase`: create-account takes a name and an email and sends a link to
+   * choose the password. `local`: email + password both ways, as ever. */
+  mode: 'firebase' | 'local';
+  forgotPassword: boolean;
+  google: boolean;
+}
+
+const DEFAULT_AUTH_CONFIG: AuthConfig = { turnstileSiteKey: null, mode: 'local', forgotPassword: false, google: false };
+
 /** What the sign-in screens need before anyone is logged in. `turnstileSiteKey`
- * is null when the server is not enforcing the human check. Never throws: a
- * failed lookup just means no widget, and the server decides what it requires. */
-export async function getAuthConfig(): Promise<{ turnstileSiteKey: string | null }> {
+ * is null when the server is not enforcing the human check. Without a `signin`
+ * block the server is in its plain email + password mode. Never throws: a
+ * failed lookup just means no widget and the plain form, and the server decides
+ * what it requires. */
+export async function getAuthConfig(): Promise<AuthConfig> {
   try {
     const res = await fetch(`${BASE}/auth/config`, { credentials: 'include' });
-    if (!res.ok) return { turnstileSiteKey: null };
+    if (!res.ok) return DEFAULT_AUTH_CONFIG;
     const data = await res.json();
-    return { turnstileSiteKey: data.turnstile_site_key || null };
+    const signin = data.signin ?? {};
+    return {
+      turnstileSiteKey: data.turnstile_site_key || null,
+      mode: signin.mode === 'firebase' ? 'firebase' : 'local',
+      forgotPassword: signin.forgot_password === true,
+      google: signin.google === true,
+    };
   } catch {
-    return { turnstileSiteKey: null };
+    return DEFAULT_AUTH_CONFIG;
   }
+}
+
+/** Where the "Continue with Google" button sends the whole page. */
+export const googleStartUrl = `${BASE}/auth/google/start`;
+
+/** Create-account in the Firebase mode: a name and an email. The answer never
+ * says whether the email already had an account. */
+export async function registerAccount(email: string, displayName?: string, turnstileToken?: string): Promise<void> {
+  const res = await fetch(`${BASE}/auth/register`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, display_name: displayName || undefined, turnstile_token: turnstileToken || undefined }),
+  });
+  if (!res.ok) return _authError(res, 'Could not create the account');
+}
+
+export async function requestPasswordReset(email: string, turnstileToken?: string): Promise<void> {
+  const res = await fetch(`${BASE}/auth/forgot`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, turnstile_token: turnstileToken || undefined }),
+  });
+  if (!res.ok) return _authError(res, 'Could not send the email');
 }
 
 export async function login(email: string, password: string, turnstileToken?: string): Promise<User> {

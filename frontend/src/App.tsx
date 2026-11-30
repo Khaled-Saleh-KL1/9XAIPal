@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, useId, lazy, Suspense } from 'react';
+import { useState, useCallback, useRef, useEffect, lazy, Suspense } from 'react';
 import type { ChangeEvent, DragEvent as ReactDragEvent, RefObject } from 'react';
 import { m, useAnimate, useReducedMotion } from 'motion/react';
 import type { Route, LibraryLayout, UploadingFile } from './types';
@@ -8,7 +8,8 @@ import { ProcessingOverlay } from './views/ProcessingOverlay';
 import { ReadingView } from './views/ReadingView';
 import { RawFilesPanel } from './views/RawFilesPanel';
 import { DeskView } from './views/DeskView';
-import { AuthForm } from './views/AuthForm';
+import { AuthPage } from './views/auth/AuthPage';
+import { finishAuth, goAuth, parseAuthHash, useAuthHash } from './lib/authRoute';
 import { LandingView } from './views/LandingView';
 import { WaitingRoomView } from './views/WaitingRoomView';
 import { useAuth } from './contexts/AuthContext';
@@ -115,13 +116,10 @@ export function App() {
   const { user, loading: authLoading, admitted } = useAuth();
   const [route, setRoute] = useState<Route>('library');
   const [welcome, setWelcome] = useWelcomeRoute();
-  const [authSheet, setAuthSheet] = useState<{ mode: 'login' | 'signup' } | null>(null);
-  const authOpenerRef = useRef<HTMLElement | null>(null);
-  const authFirstFieldRef = useRef<HTMLInputElement | null>(null);
-  const authTitleId = useId();
-  const requestAuth = useCallback((mode: 'login' | 'signup', opener: HTMLElement) => {
-    authOpenerRef.current = opener;
-    setAuthSheet({ mode });
+  // Sign in / create account / forgot password are pages (hash routes), not a sheet.
+  const authRoute = parseAuthHash(useAuthHash());
+  const requestAuth = useCallback((mode: 'login' | 'signup', _opener?: HTMLElement) => {
+    goAuth(mode === 'login' ? 'signin' : 'signup');
   }, []);
   const closeWelcome = useCallback(() => {
     setRoute('library');
@@ -204,8 +202,11 @@ export function App() {
   const [rawAnchors, setRawAnchors] = useState<string[]>([]);
   const [readingAnchor, setReadingAnchor] = useState<string | null>(null);
 
+  // Signed in: leave the sign-in pages and go back to wherever the visitor was
+  // headed (a deep link). Declared before the hash-restore effect below, which
+  // must see the restored hash.
   useEffect(() => {
-    if (user) setAuthSheet(null);
+    if (user) finishAuth();
   }, [user]);
 
   // Which scope the desk opens on: a study id, or 'library'.
@@ -682,7 +683,7 @@ export function App() {
   const screenKey = authLoading
     ? null
     : !user
-    ? 'landing'
+    ? authRoute ? null : 'landing'
     : welcome
     ? 'welcome'
     : !admitted
@@ -703,20 +704,8 @@ export function App() {
     return <div className="h-screen" style={{ background: 'var(--bg)' }} />;
   }
   if (!user) {
-    return (
-      <>
-        <LandingView signedIn={false} onRequestAuth={requestAuth} onOpenLibrary={() => {}} />
-        <Sheet
-          open={authSheet !== null}
-          onClose={() => setAuthSheet(null)}
-          labelledBy={authTitleId}
-          initialFocusRef={authFirstFieldRef}
-          returnFocusRef={authOpenerRef}
-        >
-          {authSheet && <AuthForm initialMode={authSheet.mode} titleId={authTitleId} firstFieldRef={authFirstFieldRef} />}
-        </Sheet>
-      </>
-    );
+    if (authRoute) return <AuthPage route={authRoute} />;
+    return <LandingView signedIn={false} onRequestAuth={requestAuth} onOpenLibrary={() => {}} />;
   }
   if (welcome) {
     return <LandingView signedIn onRequestAuth={noopAuth} onOpenLibrary={closeWelcome} />;

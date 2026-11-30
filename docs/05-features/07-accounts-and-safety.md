@@ -27,7 +27,7 @@ and [queue reliability](../runbooks/queue-reliability.md).
 an httponly session cookie; `/me` returns the user and whether they are admitted.
 
 **Where.** [`endpoints/auth.py`](../../backend/app/api/v1/endpoints/auth.py),
-[`core/auth.py`](../../backend/app/core/auth.py), [`AuthForm.tsx`](../../frontend/src/views/AuthForm.tsx),
+[`core/auth.py`](../../backend/app/core/auth.py), [`AuthPage.tsx`](../../frontend/src/views/auth/AuthPage.tsx),
 [`contexts/AuthContext.tsx`](../../frontend/src/contexts/AuthContext.tsx),
 [`components/UserMenu.tsx`](../../frontend/src/components/UserMenu.tsx).
 

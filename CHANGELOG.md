@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Sign in and create account are now full pages (`#/signin`, `#/signup`, `#/forgot`) instead of a sheet: Google button when
+  offered, email + password with show/hide, "Forgot password?" and the "check your email" state in Firebase mode. With Firebase
+  and Google off they offer exactly the old email + password sign-in and sign-up.
 - Optional Firebase password sign-in and Google sign-in (backend). Off unless `FIREBASE_API_KEY` +
   `FIREBASE_PROJECT_ID` (and `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET`) are set, and
   then nothing changes for anyone. With Firebase on: create-account is a name and an email and the
