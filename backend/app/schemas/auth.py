@@ -11,11 +11,14 @@ class SignupRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=200)
     display_name: Optional[str] = Field(default=None, max_length=120)
+    # Cloudflare Turnstile token; checked in app.core.turnstile.
+    turnstile_token: Optional[str] = Field(default=None, max_length=4096)
 
 
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=200)
+    turnstile_token: Optional[str] = Field(default=None, max_length=4096)
 
 
 class UserResponse(BaseModel):

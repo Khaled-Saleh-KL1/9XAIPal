@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Cloudflare Turnstile human check on sign-up and log-in. Off unless
+  `TURNSTILE_SECRET_KEY` is set. See
+  [configuration](docs/03-reference/configuration.md).
+
 ## v3 — Arabic document routing
 
 Version `3.0.0`: 2026-10-12. Feature documentation reconciled with the merged

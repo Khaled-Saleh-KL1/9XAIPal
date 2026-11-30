@@ -320,6 +320,9 @@ above: a different provider for a different question ("what paper is this citati
 | --- | --- | --- |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173` | Comma-separated. Add your LAN address when serving the dev UI to other machines. Irrelevant in single-port SPA mode (same origin). |
 | `RATE_LIMIT_PER_MINUTE` | `300` | Per-client-IP ceiling across `/api`. `0` disables. ⚠ In-memory and **per-process**: with `--workers 2` the real ceiling is 600. |
+| `TURNSTILE_SECRET_KEY` | *(empty)* | Cloudflare Turnstile human check on `POST /auth/signup` and `/auth/login`. Empty means the check is **off** (local dev, tests). Set it only in the server's untracked `backend/.env`, never in git. Unset it and recreate the api container to switch enforcement off in an emergency. Signup fails closed (503) if Cloudflare is unreachable; login fails open, still rate-limited and still password-checked. |
+| `TURNSTILE_SITE_KEY` | *(empty)* | The public widget key. Served to the SPA by `GET /auth/config`, and only while the secret is set. |
+| `TURNSTILE_ALLOWED_HOSTNAMES` | `9xaipal.kl1.site,localhost` | Hostnames a solved widget may report. |
 | `SERVE_FRONTEND` | `true` (compose) | Serve the built SPA at `/` from the API container. |
 | `SESSION_COOKIE_NAME` | `9xaipal_session` | Name of the httponly session cookie. |
 | `SESSION_TTL_SECONDS` | `2592000` (30 days) | Sliding session expiry, refreshed on every authenticated request, so an active user is never logged out mid-session. |

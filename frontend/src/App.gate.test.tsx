@@ -44,6 +44,7 @@ vi.mock('./views/RawFilesPanel', () => ({ RawFilesPanel: () => null }));
 vi.mock('./views/DeskView', () => ({ DeskView: () => <div>DESK</div> }));
 vi.mock('./views/RawArticleViewer', () => ({ RawArticleViewer: () => <div>RAW ARTICLE</div> }));
 vi.mock('./api', () => ({
+  getAuthConfig: vi.fn().mockResolvedValue({ turnstileSiteKey: null }),
   uploadPaper: vi.fn(),
   importArticleUrl: vi.fn(),
   getPaperProgress: vi.fn(),

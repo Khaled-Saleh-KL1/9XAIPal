@@ -13,8 +13,8 @@ interface AuthContextValue {
   admitted: boolean;
   /** 1-based place in line while `admitted` is false, else null. */
   queuePosition: number | null;
-  login: (email: string, password: string) => Promise<void>;
-  signup: (email: string, password: string, displayName?: string) => Promise<void>;
+  login: (email: string, password: string, turnstileToken?: string) => Promise<void>;
+  signup: (email: string, password: string, displayName?: string, turnstileToken?: string) => Promise<void>;
   logout: () => Promise<void>;
   /** Re-check admission — WaitingRoomView polls this until `admitted` flips
    * true. Login and signup ask the same question once on the way in, so the
@@ -109,15 +109,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const login = useCallback(
-    async (email: string, password: string) => {
-      await admitAfter(await apiLogin(email, password));
+    async (email: string, password: string, turnstileToken?: string) => {
+      await admitAfter(await apiLogin(email, password, turnstileToken));
     },
     [admitAfter],
   );
 
   const signup = useCallback(
-    async (email: string, password: string, displayName?: string) => {
-      await admitAfter(await apiSignup(email, password, displayName));
+    async (email: string, password: string, displayName?: string, turnstileToken?: string) => {
+      await admitAfter(await apiSignup(email, password, displayName, turnstileToken));
     },
     [admitAfter],
   );

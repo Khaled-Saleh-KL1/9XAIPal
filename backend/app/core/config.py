@@ -651,6 +651,20 @@ class Settings(BaseSettings):
     # existing DEBUG=false setting supplies it automatically.
     session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
+    # ── Cloudflare Turnstile (human check on signup and login) ───────────────
+    # See app/core/turnstile.py. The secret is what switches enforcement on:
+    # unset (local dev, tests) means the check is skipped. The site key is
+    # public; the frontend learns it from GET /auth/config, which returns it
+    # only while the secret is set, so the widget and the check never disagree.
+    turnstile_secret_key: str = ""
+    turnstile_site_key: str = ""
+    # Hostnames Cloudflare may report the solved widget was shown on.
+    turnstile_allowed_hostnames: str = "9xaipal.kl1.site,localhost"
+
+    @property
+    def turnstile_hostname_list(self) -> list[str]:
+        return [h.strip().lower() for h in self.turnstile_allowed_hostnames.split(",") if h.strip()]
+
     # ── Capacity: concurrent-active-user cap + waiting queue ────────────────
     # See app/core/capacity.py. "Active" = made an authenticated request in
     # the last ACTIVE_WINDOW_SECONDS, not "has a valid session" — a session
