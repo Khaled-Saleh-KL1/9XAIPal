@@ -19,7 +19,7 @@ from app.core.auth import (
     delete_session,
     get_session_user_id,
 )
-from app.core import capacity
+from app.core import capacity, turnstile
 from app.core.config import settings
 from app.database.repositories import users as user_repo
 from app.schemas.auth import SignupRequest, LoginRequest, UserResponse
@@ -39,13 +39,24 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
+@router.get("/config")
+async def public_config():
+    """What the sign-in screens need to know before anyone is logged in. The
+    Turnstile site key is public by design; it is withheld while enforcement is
+    off so the widget only appears when the backend will really check it."""
+    return {"turnstile_site_key": (settings.turnstile_site_key or None) if turnstile.enabled() else None}
+
+
 @router.post("/signup", response_model=UserResponse, status_code=201)
 async def signup(
+    request: Request,
     payload: SignupRequest,
     response: Response,
     db: AsyncSession = Depends(get_db),
     _rl: None = Depends(enforce_auth_rate_limit),
 ):
+    # Closed on a Cloudflare outage: see app.core.turnstile.
+    await turnstile.require_human(request, payload.turnstile_token, action="signup", fail_open=False)
     existing = await user_repo.get_user_by_email(db, payload.email)
     if existing:
         # Signup is open to the internet now, so confirming a specific email
@@ -83,11 +94,15 @@ async def signup(
 
 @router.post("/login", response_model=UserResponse)
 async def login(
+    request: Request,
     payload: LoginRequest,
     response: Response,
     db: AsyncSession = Depends(get_db),
     _rl: None = Depends(enforce_auth_rate_limit),
 ):
+    # Open on a Cloudflare outage, because the per-IP limit above has already
+    # run and the password is still verified below: see app.core.turnstile.
+    await turnstile.require_human(request, payload.turnstile_token, action="login", fail_open=True)
     user = await user_repo.get_user_by_email(db, payload.email)
     # Verify against the real hash when the user exists, or a dummy hash when
     # they don't — always doing a real Argon2 verify either way, so "no such

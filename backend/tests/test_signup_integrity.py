@@ -33,10 +33,13 @@ async def test_signup_returns_the_documented_conflict_for_a_concurrent_insert(mo
     monkeypatch.setattr(auth.user_repo, "get_user_by_email", _missing_user)
     monkeypatch.setattr(auth.user_repo, "create_user", _duplicate_insert)
     monkeypatch.setattr(auth, "hash_password", lambda _password: "hash")
+    # Turnstile is off here (no secret), so the request is never inspected.
+    monkeypatch.setattr(auth.settings, "turnstile_secret_key", "")
 
     with pytest.raises(HTTPException) as raised:
         await auth.signup(
-            SignupRequest(email="person@example.com", password="long-enough-password"),
+            request=object(),
+            payload=SignupRequest(email="person@example.com", password="long-enough-password"),
             response=object(),
             db=session,
         )

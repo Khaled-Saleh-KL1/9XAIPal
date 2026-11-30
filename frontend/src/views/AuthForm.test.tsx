@@ -6,7 +6,12 @@ import { MotionRoot } from '../motion';
 import { reducedMotionFade } from '../motion/springs';
 import { motionPrefs } from '../test/setup';
 
-const { login, signup } = vi.hoisted(() => ({ login: vi.fn(), signup: vi.fn() }));
+const { login, signup, getAuthConfig } = vi.hoisted(() => ({
+  login: vi.fn(),
+  signup: vi.fn(),
+  getAuthConfig: vi.fn(),
+}));
+vi.mock('../api', () => ({ getAuthConfig }));
 vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ login, signup }) }));
 vi.mock('motion/react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('motion/react')>();
@@ -31,6 +36,8 @@ const renderForm = (mode: 'login' | 'signup') => {
 beforeEach(() => {
   login.mockReset();
   signup.mockReset();
+  getAuthConfig.mockReset();
+  getAuthConfig.mockResolvedValue({ turnstileSiteKey: null });
 });
 
 describe('AuthForm', () => {
@@ -51,7 +58,7 @@ describe('AuthForm', () => {
     await userEvent.type(screen.getByPlaceholderText('Email'), 'a@b.co');
     await userEvent.type(screen.getByPlaceholderText('Password'), 'secret123');
     await userEvent.click(screen.getByRole('button', { name: 'Log in' }));
-    expect(login).toHaveBeenCalledWith('a@b.co', 'secret123');
+    expect(login).toHaveBeenCalledWith('a@b.co', 'secret123', undefined);
   });
 
   it('ignores a second submit while the first is running', async () => {

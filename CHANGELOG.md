@@ -18,6 +18,9 @@
   default `http://mineru-shared:8000`), falling back to a local `mineru-api` subprocess when it
   is unset, empty or unhealthy, or fails mid-document. The workers join their own external network
   `mineru_9xaipal` to it (one network per app, so the apps cannot reach each other).
+- Cloudflare Turnstile human check on sign-up and log-in. Off unless
+  `TURNSTILE_SECRET_KEY` is set. See
+  [configuration](docs/03-reference/configuration.md).
 
 ## v3 — Arabic document routing
 

@@ -2002,12 +2002,26 @@ export async function getMe(): Promise<MeResponse> {
   return { user: data.user, admitted: data.admitted, queuePosition: data.queue_position ?? null };
 }
 
-export async function login(email: string, password: string): Promise<User> {
+/** What the sign-in screens need before anyone is logged in. `turnstileSiteKey`
+ * is null when the server is not enforcing the human check. Never throws: a
+ * failed lookup just means no widget, and the server decides what it requires. */
+export async function getAuthConfig(): Promise<{ turnstileSiteKey: string | null }> {
+  try {
+    const res = await fetch(`${BASE}/auth/config`, { credentials: 'include' });
+    if (!res.ok) return { turnstileSiteKey: null };
+    const data = await res.json();
+    return { turnstileSiteKey: data.turnstile_site_key || null };
+  } catch {
+    return { turnstileSiteKey: null };
+  }
+}
+
+export async function login(email: string, password: string, turnstileToken?: string): Promise<User> {
   const res = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, turnstile_token: turnstileToken || undefined }),
   });
   if (!res.ok) return _authError(res, 'Login failed');
   return res.json();
@@ -2017,6 +2031,7 @@ export async function signup(
   email: string,
   password: string,
   displayName?: string,
+  turnstileToken?: string,
 ): Promise<User> {
   const res = await fetch(`${BASE}/auth/signup`, {
     method: 'POST',
@@ -2026,6 +2041,7 @@ export async function signup(
       email,
       password,
       display_name: displayName || undefined,
+      turnstile_token: turnstileToken || undefined,
     }),
   });
   if (!res.ok) return _authError(res, 'Sign up failed');

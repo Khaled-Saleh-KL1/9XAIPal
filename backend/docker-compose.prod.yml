@@ -533,6 +533,12 @@ services:
       SERVE_FRONTEND: "false"
       DEBUG: "false"
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # Cloudflare Turnstile human check on signup/login (app/core/turnstile.py).
+      # The secret lives only in the server's backend/.env, never in git; with
+      # it unset the check is off. The site key is public.
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_ALLOWED_HOSTNAMES: ${TURNSTILE_ALLOWED_HOSTNAMES:-9xaipal.kl1.site,localhost}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-300}
       # Capacity: signup is open (no invite code — removed 2026-09-01), so
       # this is what actually protects a single box with no autoscaling from

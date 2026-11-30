@@ -1,6 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, RefObject } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
+import { getAuthConfig } from '../api';
+import { TurnstileWidget } from '../components/TurnstileWidget';
 import { useAuth } from '../contexts/AuthContext';
 import { Pressable, usePauseWhenHidden } from '../motion';
 import { gentle, reducedMotionFade } from '../motion/springs';
@@ -34,18 +36,43 @@ export function AuthForm({
   const reducedMotion = useReducedMotion();
   const authTransition = reducedMotion ? reducedMotionFade : gentle;
 
+  // Human check (Cloudflare Turnstile). The server says whether it is
+  // enforcing; with no site key there is no widget and nothing is required.
+  const [siteKey, setSiteKey] = useState<string | null>(null);
+  const [humanToken, setHumanToken] = useState<string | null>(null);
+  const [humanResetKey, setHumanResetKey] = useState(0);
+  const [humanUnavailable, setHumanUnavailable] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    getAuthConfig().then((config) => {
+      if (!cancelled) setSiteKey(config.turnstileSiteKey);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submittingRef.current) return;
+    if (siteKey && !humanToken) {
+      setError(
+        humanUnavailable
+          ? 'The human check could not load. Turn off any content blocker for this site, check your connection, then reload the page.'
+          : 'Please complete the human check first, then try again.',
+      );
+      return;
+    }
     submittingRef.current = true;
     setError(null);
     setSubmitting(true);
+    const token = humanToken || undefined;
     try {
-      if (mode === 'login') await login(email, password);
-      else await signup(email, password, displayName || undefined);
+      if (mode === 'login') await login(email, password, token);
+      else await signup(email, password, displayName || undefined, token);
     } catch (err) {
       setError((err as Error).message || 'Something went wrong');
     } finally {
+      // A Turnstile token works exactly once, pass or fail.
+      if (siteKey) setHumanResetKey((n) => n + 1);
       submittingRef.current = false;
       setSubmitting(false);
     }
@@ -136,6 +163,17 @@ export function AuthForm({
             </m.div>
           )}
         </AnimatePresence>
+
+        {siteKey && (
+          <TurnstileWidget
+            key={`${mode}-${siteKey}`}
+            siteKey={siteKey}
+            action={mode}
+            resetKey={humanResetKey}
+            onToken={(token) => { setHumanToken(token); if (token) setHumanUnavailable(false); }}
+            onUnavailable={() => setHumanUnavailable(true)}
+          />
+        )}
 
         {error && <div role="alert" className="text-[12px]" style={{ color: 'var(--accent)' }}>{error}</div>}
 
