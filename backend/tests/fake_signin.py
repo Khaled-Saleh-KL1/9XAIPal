@@ -259,6 +259,8 @@ def fb(monkeypatch):
     from app.services import signin as signin_service
     monkeypatch.setattr(signin_service, "FAIL_FLOOR_SECONDS", 0.0)
     monkeypatch.setattr(signin_service, "FAIL_JITTER_SECONDS", 0.0)
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "LOGIN_SLOW_STEP", 0.0)   # the slow-down past the failure threshold is tested on its own
     firebase.reset_key_cache()
     yield fake
     firebase.reset_key_cache()

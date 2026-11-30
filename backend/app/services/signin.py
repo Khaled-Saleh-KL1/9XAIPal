@@ -361,21 +361,26 @@ async def _try_move(db: AsyncSession, user: dict, password: str) -> None:
 # ── create account / forgot password (background work, generic answers) ──────
 
 
-async def request_password_setup(email: str, display_name: Optional[str], *, create: bool) -> None:
+async def request_password_setup(email: str, display_name: Optional[str], *, create: bool, client_ip: str = "") -> None:
     """Make sure `email` ends up with a mail that lets its owner choose a password.
     Runs after the generic answer has been sent, so what it does can never be seen
     in the response. `create` (the sign-up route) may also make the account.
 
-    A mailbox gets at most one mail per auth_limits.MAIL_COOLDOWN_SECONDS (counting +tags and
-    Gmail dots as one mailbox), and all mails together are capped per hour. Both are silent
-    skips, never an error: somebody who only knows an email must not be able to use up the
-    owner's chance to ask, and the owner already holds a valid mail from the earlier request."""
+    The slot for this EXACT address is claimed atomically before anything else (a +tag or a dotted
+    Gmail address is another account with its own mail, so it never uses this address's slot). At most one
+    mail per auth_limits.MAIL_COOLDOWN_SECONDS, 3 per hour and 10 per day; each source address
+    (`client_ip`) has its own hourly budget. All are silent skips, never an error: somebody who only
+    knows an email must not be able to use up the owner's chance to ask. When no mail went out (a send
+    failed, there was nothing to send) the claim is released, so the owner can retry at once."""
     normalized = ascii_email(email)
     if normalized is None:
         return
+    claimed = False
+    sent = False
     try:
-        if await auth_limits.cooling(normalized):
+        if not await auth_limits.claim_mail(normalized):
             return
+        claimed = True
         async with async_session_factory() as db:
             user = await user_repo.get_user_by_email(db, normalized)
             created_now = False
@@ -391,9 +396,7 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
                     user = await user_repo.get_user_by_email(db, normalized)
                     if user is None:
                         return
-            established, sent = await _send_setup_mail(db, user)
-            if sent:
-                await auth_limits.start_cooldown(normalized)
+            established, sent = await _send_setup_mail(db, user, client_ip)
             if created_now and not established:
                 # Nothing could be set up (Firebase refused or is down, or the address is held by an account we did
                 # not make): do not leave an empty shell holding the address. Whoever registers next starts clean.
@@ -401,9 +404,15 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
                 await db.commit()
     except Exception as exc:  # noqa: BLE001 - background: the answer has gone already
         logger.warning("password setup request failed (%s)", type(exc).__name__)
+    finally:
+        if claimed and not sent:
+            try:
+                await auth_limits.release_mail(normalized)
+            except Exception as exc:  # noqa: BLE001 - the claim expires by itself
+                logger.warning("mail claim not released (%s)", type(exc).__name__)
 
 
-async def _send_setup_mail(db: AsyncSession, user: dict) -> tuple[bool, bool]:
+async def _send_setup_mail(db: AsyncSession, user: dict, client_ip: str = "") -> tuple[bool, bool]:
     """Send the reset mail, making the Firebase account first when there is none.
     Returns (established, sent): whether the account has (or now has) one of our records,
     and whether a mail really went out."""
@@ -418,13 +427,14 @@ async def _send_setup_mail(db: AsyncSession, user: dict) -> tuple[bool, bool]:
         if record is not None:
             if not same_email(record["email"], user["email"]):
                 return True, False
-            if not await auth_limits.mail_budget_left():
-                logger.warning("password setup mail skipped: hourly mail budget used up")
+            if not await auth_limits.mail_allowed(client_ip):
+                logger.warning("password setup mail skipped: this source address used up its hourly mail budget")
                 return True, False
             await firebase.send_password_reset(record["email"])
+            await auth_limits.mail_sent(client_ip)
             return True, True
-        if not await auth_limits.mail_budget_left():
-            logger.warning("password setup skipped: hourly mail budget used up")
+        if not await auth_limits.mail_allowed(client_ip):
+            logger.warning("password setup skipped: this source address used up its hourly mail budget")
             return False, False
         try:
             session = await firebase.sign_up(recorded, _random_password())
@@ -463,6 +473,7 @@ async def _send_setup_mail(db: AsyncSession, user: dict) -> tuple[bool, bool]:
         made = True
         audit("password_setup_mail", user["id"], origin=origin)
         await firebase.send_password_reset(recorded)
+        await auth_limits.mail_sent(client_ip)
         return True, True
     except firebase.FirebaseError as exc:
         logger.warning("password setup mail failed (%s) (user=%s)", exc.code, user["id"])
