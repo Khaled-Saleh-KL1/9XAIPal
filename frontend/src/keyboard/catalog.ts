@@ -1,4 +1,4 @@
-export type ScreenScope = 'landing' | 'waiting' | 'library' | 'reader' | 'book' | 'raw' | 'desk';
+export type ScreenScope = 'landing' | 'auth' | 'waiting' | 'library' | 'reader' | 'book' | 'raw' | 'desk';
 export type LayerScope = 'marginalia';
 export type Scope = 'global' | ScreenScope | LayerScope;
 export interface CatalogEntry {
@@ -44,6 +44,7 @@ export type ShortcutId = Extract<(typeof CATALOG)[number], { kind: 'shortcut' }>
 export const SCOPE_LABELS: Record<Scope, string> = {
   global: 'Everywhere',
   landing: 'On the home page',
+  auth: 'On the sign-in pages',
   waiting: 'In the waiting room',
   library: 'In the library',
   reader: 'In the reader',

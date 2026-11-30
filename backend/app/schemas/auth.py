@@ -21,6 +21,19 @@ class LoginRequest(BaseModel):
     turnstile_token: Optional[str] = Field(default=None, max_length=4096)
 
 
+class RegisterRequest(BaseModel):
+    """Create-account in Firebase mode: a name and an email, never a password."""
+
+    email: EmailStr
+    display_name: Optional[str] = Field(default=None, max_length=120)
+    turnstile_token: Optional[str] = Field(default=None, max_length=4096)
+
+
+class ForgotRequest(BaseModel):
+    email: EmailStr
+    turnstile_token: Optional[str] = Field(default=None, max_length=4096)
+
+
 class UserResponse(BaseModel):
     id: UUID
     email: str

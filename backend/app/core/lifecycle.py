@@ -188,6 +188,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await verify_connection()
     await apply_migrations()
 
+    if settings.google_configured and not settings.google_enabled:
+        logger.warning("Google sign-in is OFF: GOOGLE_OAUTH_CLIENT_ID/SECRET are set but PUBLIC_URL is empty.")
+    from app.core.log_scrub import install_access_log_scrub
+
+    install_access_log_scrub()
+
     if settings.arabic_ocr_enabled:
         from app.extraction.arabic_capability import probe_printed_flash
         await asyncio.to_thread(probe_printed_flash, settings)

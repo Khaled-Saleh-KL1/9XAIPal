@@ -3,7 +3,7 @@
 import re
 from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.logging import get_logger
@@ -675,6 +675,63 @@ class Settings(BaseSettings):
     @property
     def turnstile_hostname_list(self) -> list[str]:
         return [h.strip().lower() for h in self.turnstile_allowed_hostnames.split(",") if h.strip()]
+
+    # ── Firebase password sign-in and Google sign-in (all optional) ──────────
+    # See docs/02-architecture/auth.md and app/core/firebase.py. Everything here
+    # is OFF while the values are empty, and the app then behaves exactly as it
+    # did before these settings existed. The web API key and project id are
+    # public identifiers; they still live only in the server's untracked
+    # backend/.env, never in git.
+    firebase_api_key: str = ""
+    firebase_project_id: str = ""
+    # "on" uses Firebase whenever both values above are set. "off" is the
+    # instant fall-back switch: password sign-in goes back to the local hash
+    # (see app/services/signin.py for who can still get in).
+    # Read as plain text and normalised, never rejected: an operator who types
+    # OFF, Off, 0, false or a value with a stray space must not stop the API from
+    # starting, because this is the very switch used to rescue production.
+    firebase_auth_mode: str = "on"
+    # Google sign-in (server-side OIDC code flow). Independent of Firebase.
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    # The public origin of the site, for the Google redirect URI
+    # ({public_url}/api/v1/auth/google/callback). Required for Google sign-in:
+    # with it empty Google stays off (a warning is logged at startup).
+    public_url: str = ""
+    # Reserved for a later Microsoft sign-in. Nothing reads these yet and no
+    # button is ever shown for it.
+    microsoft_oauth_client_id: str = ""
+    microsoft_oauth_client_secret: str = ""
+
+    @field_validator("firebase_auth_mode", mode="before")
+    @classmethod
+    def _normalise_firebase_auth_mode(cls, value):
+        text = str(value if value is not None else "").strip().lower()
+        if text in ("off", "0", "false", "no"):
+            return "off"
+        if text not in ("", "on", "1", "true", "yes"):
+            # Unknown words fall back to the default and say so once.
+            get_logger(__name__).warning("FIREBASE_AUTH_MODE has an unknown value; using 'on'. Use 'off' to turn it off.")
+        return "on"
+
+    @property
+    def firebase_enabled(self) -> bool:
+        return self.firebase_auth_mode == "on" and bool(self.firebase_api_key and self.firebase_project_id)
+
+    @property
+    def google_configured(self) -> bool:
+        """Both Google values are set (whether or not Google sign-in can be offered)."""
+        return bool(self.google_oauth_client_id and self.google_oauth_client_secret)
+
+    @property
+    def google_enabled(self) -> bool:
+        """Google sign-in is offered only with a PUBLIC_URL: the redirect address must be the
+        operator's own site, never a guess (a guessed address sends the callback somewhere else)."""
+        return self.google_configured and bool(self.public_url.strip())
+
+    @property
+    def public_origin(self) -> str:
+        return self.public_url.strip().rstrip("/")
 
     # ── Capacity: concurrent-active-user cap + waiting queue ────────────────
     # See app/core/capacity.py. "Active" = made an authenticated request in

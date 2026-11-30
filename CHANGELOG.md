@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Sign in and create account are now full pages (`#/signin`, `#/signup`, `#/forgot`) instead of a sheet: Google button when
+  offered, email + password with show/hide, "Forgot password?" and the "check your email" state in Firebase mode. With Firebase
+  and Google off they offer exactly the old email + password sign-in and sign-up.
+- Optional Firebase password sign-in and Google sign-in (backend). Off unless `FIREBASE_API_KEY` +
+  `FIREBASE_PROJECT_ID` (and `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET`) are set, and
+  then nothing changes for anyone. With Firebase on: create-account is a name and an email and the
+  password is chosen from Firebase's mail (`POST /auth/register`), existing accounts move quietly at
+  their next sign-in, "Forgot password?" exists (`POST /auth/forgot`), and `FIREBASE_AUTH_MODE=off`
+  falls back to the local hash. Google uses a server-side code flow
+  (`GET /auth/google/start`, `/auth/google/callback`) and cancels the password path of an account it
+  links to. New tables `identities` and `password_accounts`; `users.password_hash` is now nullable.
+  See [auth](docs/02-architecture/auth.md#6-firebase-and-google-sign-in).
+  Hardened after review: accounts we make always get a record, mail uses a silent cooldown instead of a per-email 429, refused
+  sign-ins look and cost alike, Firebase throttling is a clear 429, sessions end by generation, the Google link and password
+  records are serialised by a row lock, `FIREBASE_AUTH_MODE` is read leniently, Google needs `PUBLIC_URL`, and the Google
+  callback query is kept out of access logs.
 - Fair AI sharing: one user can run one heavy LLM request at a time (`ASK_MAX_INFLIGHT_PER_USER`,
   429 for the second) and a request waits at most 60 s (`ASK_ACQUIRE_TIMEOUT_S`) for a free slot
   before a 503 "busy, try again".

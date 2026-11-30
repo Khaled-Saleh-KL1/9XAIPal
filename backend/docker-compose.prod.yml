@@ -539,6 +539,16 @@ services:
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_ALLOWED_HOSTNAMES: ${TURNSTILE_ALLOWED_HOSTNAMES:-9xaipal.kl1.site,localhost}
+      # Firebase password sign-in and Google sign-in (docs/02-architecture/auth.md).
+      # All optional and OFF while empty: the app then signs people in exactly as
+      # before. Values live only in the server's untracked backend/.env.
+      # FIREBASE_AUTH_MODE=off is the instant fall-back to the local password check.
+      FIREBASE_API_KEY: ${FIREBASE_API_KEY:-}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_AUTH_MODE: ${FIREBASE_AUTH_MODE:-on}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-300}
       # Capacity: signup is open (no invite code — removed 2026-09-01), so
       # this is what actually protects a single box with no autoscaling from

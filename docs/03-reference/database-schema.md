@@ -136,13 +136,21 @@ this table is look-up only.
 | --------------- | ------------- | --------------------------------------------------------------- |
 | `id`            | `UUID`        | PK, server-generated.                                            |
 | `email`         | `TEXT`        | Not `UNIQUE` itself, see the functional index below.            |
-| `password_hash` | `TEXT`        | Argon2id, via `argon2-cffi`. Never logged, never returned by any endpoint. |
+| `password_hash` | `TEXT`        | Argon2id, via `argon2-cffi`. Never logged, never returned by any endpoint. **Nullable**: NULL for Google-only and Firebase-password accounts. |
+| `local_password_disabled` | `BOOLEAN` | `DEFAULT FALSE`. TRUE once the local hash may no longer open a session (Google linked, or the password was reset/changed in Firebase). The hash itself is kept. |
+| `firebase_migrated_at` | `TIMESTAMPTZ` | Set when the quiet move into Firebase succeeded. |
 | `display_name`  | `TEXT`        | Optional, shown in the UI in place of the email when set.        |
 | `created_at`    | `TIMESTAMPTZ` | `DEFAULT NOW()`.                                                  |
 
 `CREATE UNIQUE INDEX idx_users_email_lower ON users (LOWER(email))`: case-insensitive uniqueness
 is the real invariant, enforced at the DB level rather than trusted to every future code path
 (password reset, "change email", …) to lowercase before insert.
+
+Two more tables belong to sign-in (optional Firebase/Google modes, see
+[auth.md §6](../02-architecture/auth.md#6-firebase-and-google-sign-in)): `identities(provider, subject, user_id)`
+(PK `(provider, subject)`, cascade from `users`) and `password_accounts(uid, user_id, email, origin, baseline_ms,
+seen_ms, proven, revoked, created_at)` (PK `uid`, `origin` in `signup`/`forgot`/`migration`; only accounts our own
+routes created).
 
 ### `documents`
 

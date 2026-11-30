@@ -17,7 +17,7 @@ export function TurnstileWidget({
   onUnavailable,
 }: {
   siteKey: string;
-  action: 'login' | 'signup';
+  action: 'login' | 'signup' | 'forgot';
   resetKey: number;
   onToken: (token: string | null) => void;
   onUnavailable: () => void;

@@ -90,27 +90,38 @@ describe('App gate', () => {
     expect(screen.queryByPlaceholderText('Email')).toBeNull();
   });
 
-  it('opens the sheet in login mode from Sign in and closes it with Escape', async () => {
+  it('opens the sign-in page from Sign in and goes back to the landing page with Escape', async () => {
     renderApp();
     await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
-    expect(await screen.findByRole('dialog', { name: 'Welcome back' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Welcome back' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/signin');
+    expect(screen.queryByRole('dialog')).toBeNull();
     await userEvent.keyboard('{Escape}');
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await screen.findByRole('heading', { level: 1, name: /Read deeper/ })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/library');
   });
 
-  it('opens the sheet in signup mode from the primary CTA', async () => {
+  it('opens the create-account page from the primary CTA', async () => {
     renderApp();
     await userEvent.click(screen.getAllByRole('button', { name: /try the free beta/i })[0]);
-    expect(await screen.findByRole('dialog', { name: 'Create an account' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Create your account' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/signup');
   });
 
-  it('keeps a deep link while signed out and while the auth sheet is open', async () => {
+  it('shows the sign-in page for a typed #/signin address', async () => {
+    window.history.replaceState(null, '', '#/signin');
+    renderApp();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Welcome back' })).toBeInTheDocument();
+  });
+
+  it('keeps a deep link in memory while the sign-in page is open', async () => {
     window.history.replaceState(null, '', '#/paper/abc');
     renderApp();
     expect(window.location.hash).toBe('#/paper/abc');
     await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
-    expect(await screen.findByRole('dialog', { name: 'Welcome back' })).toBeInTheDocument();
-    expect(window.location.hash).toBe('#/paper/abc');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Welcome back' })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await vi.waitFor(() => expect(window.location.hash).toBe('#/paper/abc'));
   });
 
   it('preserves a signed-out deep link through sign-in and opens its destination', async () => {
@@ -128,6 +139,8 @@ describe('App gate', () => {
     window.history.replaceState(null, '', '#/paper/abc');
     const view = renderApp();
     expect(getPaper).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Welcome back' })).toBeInTheDocument();
     authState.user = { id: 'u', email: 'a@b.co' };
     view.rerender(<MotionRoot><App /></MotionRoot>);
     expect(await screen.findByText('READING')).toBeInTheDocument();
