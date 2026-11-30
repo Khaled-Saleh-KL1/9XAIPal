@@ -24,6 +24,11 @@ All endpoints live under the prefix **`/api/v1`** and are registered in
 GET    /health
 POST   /auth/signup
 POST   /auth/login
+POST   /auth/register            (Firebase mode only, else 404)
+POST   /auth/forgot              (Firebase mode only, else 404)
+GET    /auth/config
+GET    /auth/google/start        (Google only, else 404)
+GET    /auth/google/callback     (Google only, else 404)
 POST   /auth/logout
 GET    /auth/me
 POST   /papers/upload
@@ -186,6 +191,22 @@ Response: `200 OK`, sets the session cookie, body is a `UserResponse`.
 `401 Invalid email or password` for both "no such account" and "wrong password": the check runs
 a real Argon2 verify either way (against a precomputed dummy hash when the email doesn't exist),
 so the two cases take similar time and neither discloses whether an email is registered.
+
+### Optional sign-in modes (Firebase password accounts, Google)
+
+Off unless configured; with them off every route above behaves exactly as described and
+`GET /auth/config` is `{ "turnstile_site_key": ... }`. When on, `config` gains
+`"signin": { "mode": "firebase" | "local", "forgot_password": bool, "google": bool, "microsoft": false }`.
+Design and rules: [auth.md §6](../02-architecture/auth.md#6-firebase-and-google-sign-in).
+
+* `POST /auth/register` `{ "email", "display_name"?, "turnstile_token"? }` -> `202 {"status":"check_email"}`
+  always (the same for any email). `422` only for a non-ASCII address; `400`/`503` Turnstile (fails closed);
+  `429` limits. In this mode `POST /auth/signup` answers `400` (no password is ever stored by us).
+* `POST /auth/forgot` `{ "email", "turnstile_token"? }` -> `202 {"status":"check_email"}` always. Turnstile
+  action `forgot`.
+* `POST /auth/login` is unchanged on the wire; `503` when Firebase is needed and unreachable.
+* `GET /auth/google/start` -> `302` to Google. `GET /auth/google/callback` -> `302` to `/` after signing in,
+  or to `/#/signin?error=google` / `/#/signin?error=google_cancelled`. No parameter changes the destination.
 
 ### `POST /auth/logout`
 

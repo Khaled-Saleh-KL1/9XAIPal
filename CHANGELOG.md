@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Optional Firebase password sign-in and Google sign-in (backend). Off unless `FIREBASE_API_KEY` +
+  `FIREBASE_PROJECT_ID` (and `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET`) are set, and
+  then nothing changes for anyone. With Firebase on: create-account is a name and an email and the
+  password is chosen from Firebase's mail (`POST /auth/register`), existing accounts move quietly at
+  their next sign-in, "Forgot password?" exists (`POST /auth/forgot`), and `FIREBASE_AUTH_MODE=off`
+  falls back to the local hash. Google uses a server-side code flow
+  (`GET /auth/google/start`, `/auth/google/callback`) and cancels the password path of an account it
+  links to. New tables `identities` and `password_accounts`; `users.password_hash` is now nullable.
+  See [auth](docs/02-architecture/auth.md#6-firebase-and-google-sign-in).
 - Fair AI sharing: one user can run one heavy LLM request at a time (`ASK_MAX_INFLIGHT_PER_USER`,
   429 for the second) and a request waits at most 60 s (`ASK_ACQUIRE_TIMEOUT_S`) for a free slot
   before a 503 "busy, try again".

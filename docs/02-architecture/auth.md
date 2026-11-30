@@ -15,7 +15,7 @@ user's document returns 404. See [the API contract](../03-reference/api.md#post-
 > caps concurrent usage, and how every other table in the app scopes itself to one user.
 >
 > **How to read it:** §1 signup/login/logout → §2 the session → §3 per-user data isolation →
-> §4 capacity: the waiting room → §5 sharp edges.
+> §4 capacity: the waiting room → §5 sharp edges → §6 Firebase and Google sign-in (optional).
 >
 > **Owns:** session mechanics, password handling, the concurrent-user capacity cap, the
 > ownership-scoping pattern used by every other resource.
@@ -314,8 +314,8 @@ process. See [capacity.py](../../backend/app/core/capacity.py) and
 
 - ~~**Public /static mounts bypassed authentication.**~~ Fixed 2026-09-10: those mounts were removed. Stored files are now served through authenticated API routes with ownership checks. See [the audit finding](../issues/001-public-static-files-bypass-authorization.md) and [roadmap.md](../roadmap.md).
 
-- **No password reset, no email verification.** Anyone can sign up, but recovering a lost password
-  or verifying an email address is still a manual DB fix out of band, not a self-service flow.
+- **No password reset, no email verification, unless Firebase mode is on** (§6). With it off, recovering a
+  lost password or verifying an email address is still a manual DB fix out of band.
 - **A stale tab's 423s aren't given bespoke handling.** If a user is evicted from `active_users`
   mid-session (idle timeout) while a tab is still open and they act again, they'll see a raw 423
   on whatever they clicked rather than being routed straight back to the waiting room — a page
@@ -326,3 +326,187 @@ process. See [capacity.py](../../backend/app/core/capacity.py) and
   signing-secret rotation would have had, just from a different cause. The same flush also empties
   `active_users` and `waiting_queue`, which is harmless: everyone just re-admits on their next
   request, up to the cap again.
+
+---
+
+## 6. Firebase and Google sign-in
+
+> **Status:** optional, **off by default**. With `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`,
+> `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` all empty, §1 to §5 describe the app
+> exactly. Code: [`core/firebase.py`](../../backend/app/core/firebase.py),
+> [`core/google_oidc.py`](../../backend/app/core/google_oidc.py),
+> [`core/jwt_rs256.py`](../../backend/app/core/jwt_rs256.py),
+> [`services/signin.py`](../../backend/app/services/signin.py),
+> [`core/auth_limits.py`](../../backend/app/core/auth_limits.py).
+> **Verify with:** `cd backend && pytest tests/test_firebase_signin.py tests/test_google_signin.py tests/test_jwt_rs256.py -v`
+
+### 6.1 Switches
+
+| Setting | Effect |
+| --- | --- |
+| `FIREBASE_API_KEY` + `FIREBASE_PROJECT_ID` (+ `FIREBASE_AUTH_MODE=on`) | Firebase password accounts. `GET /auth/config` gains `signin.mode = "firebase"` and `forgot_password: true`. |
+| `FIREBASE_AUTH_MODE=off` | Instant fall-back: behaves as if the keys were empty (see 6.6). |
+| `GOOGLE_OAUTH_CLIENT_ID` + `_SECRET` | Google sign-in, independent of Firebase. `signin.google = true`. |
+| neither | `GET /auth/config` is exactly `{"turnstile_site_key": ...}`. The `signin` block appears only when something is on. Microsoft is a reserved setting only: never advertised, nothing reads it. |
+
+There is **no Firebase SDK in the browser.** The page posts to our API; the server calls the
+Identity Toolkit REST API with `httpx`, verifies the Firebase ID token itself (RS256 against Google's
+securetoken certificates, cached; issuer, audience, expiry, `sub`, `auth_time`, provider `password`)
+and then opens the **existing** Redis session (§2). `core/jwt_rs256.py` is a 90-line verifier on the
+already-installed `cryptography` package: only `alg: RS256` is accepted (never `none`/HS256), so no
+JWT library was added. Passwords go request to Google and nowhere else: never stored, logged,
+echoed or put in an error; `users.password_hash` of a new account is NULL.
+
+### 6.2 The binding rules (each was found by a security review)
+
+1. **Only our own accounts count.** A Firebase password identity is usable only when its uid has a row
+   in `password_accounts` that **our** sign-up, forgot or migration route wrote. An account made by
+   calling Firebase directly is never trusted and **never adopted** (`EMAIL_EXISTS` means "somebody
+   else's": we log one line without the email and do nothing).
+2. **Proof.** A new or forgot account starts with a long random password that is thrown away. It is
+   usable only once Firebase's `passwordUpdatedAt` is later than the baseline we recorded: somebody
+   opened the mailbox and chose a password. A migrated account is proven at creation (the proof is
+   the correct local password).
+3. **The recorded email is the only email.** Token email **and** `accounts:lookup` email must equal the
+   email recorded when we made the account (ASCII only, compared case-insensitively; look-alike
+   Unicode is refused on every route). Nothing ever updates the record. A mismatch refuses the
+   sign-in and ends all sessions of that user.
+4. **A password change we observe ends all sessions** of that user (and retires the local hash).
+5. **No oracle.** `/auth/register` and `/auth/forgot` always answer `202 {"status":"check_email"}`
+   and do their work after the answer is sent, so neither the body nor the timing shows whether an
+   email has an account, a Firebase account or a record.
+6. **Google never joins a live password path.** Linking a Google identity to an existing account first
+   cancels the password path of that account (existing local emails were never verified, so whoever set
+   that password may not own the mailbox), in the same transaction: `users.local_password_disabled =
+   TRUE`, every `password_accounts` row `revoked`, then all that user's sessions end. The audit line
+   carries the user id and counts, never the email. The reverse never happens: a password identity is
+   **never** created for, or joined to, a user that already has a Google identity.
+7. **A hash-less user cannot use the password path.** The timing-safe dummy hash is a real Argon2 hash
+   of a fixed string, so "the verify passed" alone is never enough: a user needs a hash and
+   `local_password_disabled = FALSE` as well.
+
+### 6.3 Flows
+
+```text
+Create account (Firebase mode)                    Forgot password
+POST /auth/register {email, display_name}         POST /auth/forgot {email}
+  per-IP limit, Turnstile (fail closed),            per-IP limit, Turnstile (fail closed),
+  ASCII check, per-IP + per-email hourly            per-IP + per-email hourly limits
+  limits                                                │
+  │                                                     ▼
+  ▼                                               202 {"status":"check_email"}  (always)
+202 {"status":"check_email"}  (always)                  │ then, in the background:
+  │ then, in the background:                            ▼
+  ▼                                               user has Google identity?      -> nothing
+create users row (no password) if none              user has an active record?   -> send reset mail
+  │                                                 user has a local hash, no record
+  ▼                                                   -> accounts:signUp(random pw), record
+user has Google identity?   -> nothing                   (origin forgot, unproven), send reset mail
+user has an active record?  -> resend reset mail    unknown email                -> nothing
+else accounts:signUp(random discarded pw)
+  EMAIL_EXISTS (foreign) / any failure -> remove the empty row, nothing else
+  ok -> record (uid, email, baseline), send PASSWORD_RESET mail
+```
+
+```text
+POST /auth/login (Firebase mode)
+  per-IP limit, per-(IP,email) limit (8 / 5 min), Turnstile (as today)
+  │
+  ├─ no such user, or user has a Google identity ........... dummy Argon2 verify -> 401
+  ├─ user has an active record
+  │     sign in at Firebase with the RECORDED email, verify the ID token, lookup:
+  │       token uid / provider / email, lookup email all as recorded?  else 401 (+ end sessions)
+  │       record unproven: passwordUpdatedAt > baseline? -> proven, local hash retired, sessions end
+  │       record proven:   passwordUpdatedAt > seen?     -> change observed, sessions end
+  │     refused + record proven .............................. 401  (outage: 503)
+  │     refused + record unproven + usable local hash ........ fall to the local check (forgot pending)
+  └─ no record: local Argon2 check exactly as today; on success -> the quiet move (6.4)
+  then: end the browser's old session (rotation), mint a new one, set the cookie
+```
+
+```mermaid
+%%{init: {'themeVariables': {'fontFamily': 'ui-monospace, SFMono-Regular, Menlo, monospace', 'lineColor': '#8b949e'}}}%%
+flowchart TD
+    L[POST /auth/login] --> U{{user, no Google identity?}}
+    U -->|no| D[dummy Argon2 verify] --> E401[/401/]
+    U -->|yes| R{{active record?}}
+    R -->|yes| F[Firebase sign-in with recorded email<br/>verify token + lookup]
+    F -->|ok, proven or just proven| S[rotate + create_session]
+    F -->|refused, proven| E401
+    F -->|refused, unproven| LOC
+    R -->|no| LOC[local Argon2 check]
+    LOC -->|wrong| E401
+    LOC -->|right| MV[quiet move, never blocks] --> S
+    classDef bad stroke:#ef4444,stroke-width:2px
+    class E401 bad
+```
+
+### 6.4 Quiet move of existing accounts
+
+When Firebase mode is on and a user with a local hash and no record signs in with the **correct local
+password**, the server then calls `accounts:signUp` with that same password and records
+`(uid, email, baseline)` as a **migrated, proven** record; `users.firebase_migrated_at` is set. From the
+next sign-in on, the password is verified at Firebase. `users.password_hash` is **kept** (rollback).
+Failures never block the sign-in, they are retried at the next one:
+
+| Firebase answers | What happens |
+| --- | --- |
+| `EMAIL_EXISTS` | Foreign account: not adopted, one log line without the email, user stays on the local check. |
+| `WEAK_PASSWORD` or any other refusal | Signed in the old way; retried next time. |
+| outage / unreadable answer | Signed in the old way; retried next time. |
+| `lookup` fails after the account was made | Recorded with our own clock as baseline (proven anyway), so it is not orphaned. |
+
+Non-ASCII addresses are never moved. A migrated user whose Firebase is down gets a 503, not a silent
+downgrade to the local hash; flipping `FIREBASE_AUTH_MODE=off` is the owner's decision.
+
+### 6.5 Forgot password
+
+A user who is not yet migrated gets their Firebase account made at that moment, with a random discarded
+password and an **unproven** `forgot` record, then the reset mail. Until the link is used the old local
+password still works. When the link is used and they sign in, the record becomes proven, the local hash is
+retired (`local_password_disabled`), and all their sessions end: they proved the mailbox, and the old
+password may be the one they forgot.
+
+### 6.6 Fall-back (`FIREBASE_AUTH_MODE=off`)
+
+Password sign-in returns to the local check, and `/auth/register`, `/auth/forgot` answer 404 (the old
+`/auth/signup` works again). A migrated user who **never changed** their password gets in with the old
+local hash. ⚠ **Limitation:** once a change in Firebase has been *observed* (they signed in with the new
+password, or reset through the mail), the local hash is retired for them and we never held the new
+password, so they cannot sign in by password while the switch is off. They can use Google (same email) or
+the owner can switch Firebase back on. Accounts created by `/auth/register` have no local hash at all.
+
+### 6.7 Google
+
+`GET /auth/google/start` -> redirect to Google with PKCE (S256), a one-time `state` and a `nonce`. The
+code verifier, nonce and a hash of a browser-binding cookie (`9xaipal_oauth`, HttpOnly, SameSite=Lax,
+path `/api/v1/auth/google`, 10 minutes) are kept in Redis under the hashed state. The callback
+(`{PUBLIC_URL}/api/v1/auth/google/callback`) uses the flow exactly once, checks the binding cookie,
+exchanges the code over TLS with the client secret, and verifies the ID token (RS256 against Google's
+JWKS, issuer, audience, `azp`, expiry, `iat`, nonce, subject, `email_verified`). It then applies the
+identity rules (6.2): a known `(google, sub)` signs in; a new subject with an unknown email creates a
+password-less user; a new subject whose email belongs to an existing user links to it after cancelling the
+password path; a second Google subject with an email already linked to another Google subject is refused.
+The redirect afterwards is fixed: `/` on success, `/#/signin?error=google` (or `google_cancelled`) on any
+failure. There is no `next` parameter, so nothing is an open redirect. No Google user is mirrored into
+Firebase.
+
+### 6.8 Limits and Turnstile
+
+| Route | Per-IP (10/min, shared) | Extra | Turnstile |
+| --- | --- | --- | --- |
+| `login` | yes | 8 per (IP, email) per 5 min, Firebase mode only | as today: required when enabled, fails open on a Cloudflare outage |
+| `register` | yes | 10/h per IP, 3/h per email | action `signup`, fails closed (503) |
+| `forgot` | yes | 10/h per IP, 3/h per email | action `forgot`, fails closed (503) |
+| `google/start`, `google/callback` | yes | none | **not required**: a plain redirect that creates nothing and sends no mail |
+
+Per-email counters move whether or not the email has an account, so a 429 reveals nothing. Every new
+session still goes through the capacity gate at `GET /auth/me` (§4).
+
+### 6.9 Data
+
+`users.password_hash` is nullable; `users.local_password_disabled` and `users.firebase_migrated_at` are
+new; `identities(provider, subject, user_id)` and `password_accounts(uid, user_id, email, origin,
+baseline_ms, seen_ms, proven, revoked)` are new. All additive and idempotent: they are in
+`schema.sql` and repeated in `migrations._ensure_recent_columns`, so a partial run cannot leave login
+without its columns).
