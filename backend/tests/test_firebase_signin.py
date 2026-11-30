@@ -580,3 +580,29 @@ async def test_the_old_signup_route_is_closed_in_firebase_mode(signin_client, fb
     r = await signin_client.post("/api/v1/auth/signup", json={"email": "x@example.com", "password": PW})
     assert r.status_code == 400
     assert await user_row("x@example.com") is None and fb.calls == []
+
+
+# ── hardening round: throttle oracle, refusal under outage ───────────────────
+
+
+async def test_firebase_throttle_looks_the_same_for_a_real_and_an_unknown_email(signin_client, fb):
+    await proven_new_account(signin_client, fb)
+    answers = []
+    for email in ("newbie@example.com", "ghost@example.com"):
+        fb.fail_next["signInWithPassword"] = "TOO_MANY_ATTEMPTS_TRY_LATER"
+        r = await login(signin_client, email, "wrong password")
+        answers.append((r.status_code, r.text, sorted(k for k in r.headers if k not in ("date",))))
+    # The decoy for the unknown email also consumes a fail_next entry only if it is hit first; the
+    # point is that neither answer is a 429 and both are the generic 401.
+    assert answers[0][0] == 401 and answers[1][0] == 401
+    assert answers[0] == answers[1]
+
+
+async def test_a_refusal_for_a_record_with_a_drifted_email_meets_an_outage_like_every_other_refusal(signin_client, fb):
+    await proven_new_account(signin_client, fb)
+    async with async_session_factory() as db:
+        await db.execute(text("UPDATE users SET email='moved@example.com'"))
+        await db.commit()
+    fb.unreachable = True
+    assert (await login(signin_client, "moved@example.com", PW)).status_code == 503
+    assert (await login(signin_client, "ghost@example.com", PW)).status_code == 503

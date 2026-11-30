@@ -118,7 +118,7 @@ async def password_login(
     db: AsyncSession, email: str, password: str, background: Optional[BackgroundTasks] = None
 ) -> Optional[dict]:
     """Return the user for a correct email + password, or None. Raises HTTPException 503
-    when Firebase is needed and cannot be reached and 429 when Firebase throttles the account.
+    when Firebase is needed and cannot be reached. (A Firebase throttle is a plain refusal, never a 429: see _firebase_attempt.)
 
     With Firebase off this is exactly the local Argon2 check. With it on, every REFUSED
     attempt (no such account, a Google-only account, a wrong password, a migrated account)
@@ -204,20 +204,18 @@ async def _password_login(
         return admitted(user)
     if outcome == "outage":
         raise _unavailable()
-    if outcome == "throttled":
-        # Same words and headers as our own sign-in limits, so a 429 never says which kind of account this is.
-        raise HTTPException(status_code=429, detail=THROTTLED, headers={"Retry-After": "300"})
     return None
 
 
 async def _firebase_attempt(db: AsyncSession, user: dict, record: dict, password: str, ctx: dict) -> str:
     """Sign in through Firebase for a user who has one of OUR records. Returns
-    "ok", "bad" (refused), "throttled" or "outage". Every refusal is quiet: the caller
+    "ok", "bad" (refused) or "outage". Every refusal is quiet: the caller
     answers the same 401 as for a wrong password. `ctx["gen"]` is moved forward when this
     call itself ended the user's sessions, so the session about to open survives that."""
     uid, recorded = record["uid"], record["email"]
     if not same_email(user["email"], recorded):
         audit("password_record_email_mismatch", user["id"])
+        await _decoy_attempt()  # a refusal makes one Firebase call like every other refusal (and meets an outage the same way)
         return "bad"
     try:
         session = await firebase.sign_in(recorded, password)
@@ -226,7 +224,10 @@ async def _firebase_attempt(db: AsyncSession, user: dict, record: dict, password
             logger.warning("firebase sign-in unreachable (%s)", exc.code)
             return "outage"
         if exc.code.startswith("TOO_MANY_ATTEMPTS"):
-            return "throttled"
+            # Firebase throttles a REAL account only, so showing it (a distinct 429) would tell an outsider which
+            # emails have a password account. It answers the generic 401 like a wrong password; the 429s that
+            # exist come only from our own limits, which count every email alike.
+            logger.warning("firebase throttled sign-ins for an account (user=%s)", user["id"])
         return "bad"
     try:
         identity = await firebase.verify_id_token(session.id_token)
