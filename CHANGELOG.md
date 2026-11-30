@@ -14,6 +14,10 @@
   (`GET /auth/google/start`, `/auth/google/callback`) and cancels the password path of an account it
   links to. New tables `identities` and `password_accounts`; `users.password_hash` is now nullable.
   See [auth](docs/02-architecture/auth.md#6-firebase-and-google-sign-in).
+  Hardened after review: accounts we make always get a record, mail uses a silent cooldown instead of a per-email 429, refused
+  sign-ins look and cost alike, Firebase throttling is a clear 429, sessions end by generation, the Google link and password
+  records are serialised by a row lock, `FIREBASE_AUTH_MODE` is read leniently, Google needs `PUBLIC_URL`, and the Google
+  callback query is kept out of access logs.
 - Fair AI sharing: one user can run one heavy LLM request at a time (`ASK_MAX_INFLIGHT_PER_USER`,
   429 for the second) and a request waits at most 60 s (`ASK_ACQUIRE_TIMEOUT_S`) for a free slot
   before a 503 "busy, try again".

@@ -391,8 +391,8 @@ echoed or put in an error; `users.password_hash` of a new account is NULL.
 Create account (Firebase mode)                    Forgot password
 POST /auth/register {email, display_name}         POST /auth/forgot {email}
   per-IP limit, Turnstile (fail closed),            per-IP limit, Turnstile (fail closed),
-  ASCII check, per-IP + per-email hourly            per-IP + per-email hourly limits
-  limits                                                │
+  ASCII check, per-IP hourly limit                  per-IP hourly limit
+  (no per-email 429, see 6.8)                           │
   │                                                     ▼
   ▼                                               202 {"status":"check_email"}  (always)
 202 {"status":"check_email"}  (always)                  │ then, in the background:
@@ -410,18 +410,25 @@ else accounts:signUp(random discarded pw)
 
 ```text
 POST /auth/login (Firebase mode)
-  per-IP limit, per-(IP,email) limit (8 / 5 min), Turnstile (as today)
+  per-IP limit, per-(IP,email) limit (8 / 5 min), per-email limit (10 / 15 min, any address),
+  Turnstile (as today). Every REFUSED sign-in takes >= 1.2 s and answers the same 401.
   │
-  ├─ no such user, or user has a Google identity ........... dummy Argon2 verify -> 401
+  ├─ no such user, or user has a Google identity ........... dummy Argon2 verify + one decoy Firebase
+  │                                                           sign-in (same cost, same outage answer) -> 401
   ├─ user has an active record
   │     sign in at Firebase with the RECORDED email, verify the ID token, lookup:
   │       token uid / provider / email, lookup email all as recorded?  else 401 (+ end sessions)
   │       record unproven: passwordUpdatedAt > baseline? -> proven, local hash retired, sessions end
   │       record proven:   passwordUpdatedAt > seen?     -> change observed, sessions end
-  │     refused + record proven .............................. 401  (outage: 503)
-  │     refused + record unproven + usable local hash ........ fall to the local check (forgot pending)
-  └─ no record: local Argon2 check exactly as today; on success -> the quiet move (6.4)
-  then: end the browser's old session (rotation), mint a new one, set the cookie
+  │     Firebase says TOO_MANY_ATTEMPTS ...................... 429 "wait, or use Forgot password"
+  │     refused ............................................... 401  (outage: 503, the same as for any
+  │                                                           refused email)
+  │     record unproven: the local password is tried FIRST, and only for 15 minutes after the
+  │       record was made; after that only a Firebase sign-in (the reset) counts
+  └─ no record: local Argon2 check exactly as today; on success -> the quiet move (6.4), run AFTER the
+     response in its own DB session; on failure the decoy sign-in above
+  then: end the browser's old session (rotation), mint a new one (under the session generation read
+  BEFORE the checks, see 6.9), set the cookie
 ```
 
 ```mermaid
@@ -430,10 +437,10 @@ flowchart TD
     L[POST /auth/login] --> U{{user, no Google identity?}}
     U -->|no| D[dummy Argon2 verify] --> E401[/401/]
     U -->|yes| R{{active record?}}
+    R -->|yes, unproven: local first, 15 min| LOC
     R -->|yes| F[Firebase sign-in with recorded email<br/>verify token + lookup]
     F -->|ok, proven or just proven| S[rotate + create_session]
-    F -->|refused, proven| E401
-    F -->|refused, unproven| LOC
+    F -->|refused| E401
     R -->|no| LOC[local Argon2 check]
     LOC -->|wrong| E401
     LOC -->|right| MV[quiet move, never blocks] --> S
@@ -451,10 +458,11 @@ Failures never block the sign-in, they are retried at the next one:
 
 | Firebase answers | What happens |
 | --- | --- |
-| `EMAIL_EXISTS` | Foreign account: not adopted, one log line without the email, user stays on the local check. |
+| `EMAIL_EXISTS` | Adopted **only if** a Firebase sign-in with the very password just proved succeeds (that is our own earlier attempt that lost its record, or an account holding nothing an outsider chose). Otherwise foreign: not adopted, one log line without the email, user stays on the local check. |
 | `WEAK_PASSWORD` or any other refusal | Signed in the old way; retried next time. |
 | outage / unreadable answer | Signed in the old way; retried next time. |
-| `lookup` fails after the account was made | Recorded with our own clock as baseline (proven anyway), so it is not orphaned. |
+| `lookup` fails after the account was made | Recorded with our own clock as baseline (proven anyway), so it is not orphaned. The same holds for sign-up and forgot-password (an unproven record with our clock: proving still needs a password nobody knows or one chosen through the mail). |
+| the record cannot be saved (database error) | Logged as `firebase account made but NOT recorded` (no email). A move heals itself: the next sign-in meets `EMAIL_EXISTS`, the account accepts the user's password and is adopted. See "Repairing a stray Firebase account" below for the other flows. |
 
 Non-ASCII addresses are never moved. A migrated user whose Firebase is down gets a 503, not a silent
 downgrade to the local hash; flipping `FIREBASE_AUTH_MODE=off` is the owner's decision.
@@ -463,7 +471,10 @@ downgrade to the local hash; flipping `FIREBASE_AUTH_MODE=off` is the owner's de
 
 A user who is not yet migrated gets their Firebase account made at that moment, with a random discarded
 password and an **unproven** `forgot` record, then the reset mail. Until the link is used the old local
-password still works. When the link is used and they sign in, the record becomes proven, the local hash is
+password still works, **but only for 15 minutes** after that record was made (and it is checked first, so the
+usual case makes no Firebase call). After that only a Firebase sign-in counts, so a password chosen by a squatter
+stops opening the account soon after the owner asks for a reset; asking again resends the mail. We chose this over a
+TTL that deletes the record: deleting it while the Firebase account exists would orphan the account. When the link is used and they sign in, the record becomes proven, the local hash is
 retired (`local_password_disabled`), and all their sessions end: they proved the mailbox, and the old
 password may be the one they forgot.
 
@@ -480,7 +491,7 @@ the owner can switch Firebase back on. Accounts created by `/auth/register` have
 
 `GET /auth/google/start` -> redirect to Google with PKCE (S256), a one-time `state` and a `nonce`. The
 code verifier, nonce and a hash of a browser-binding cookie (`9xaipal_oauth`, HttpOnly, SameSite=Lax,
-path `/api/v1/auth/google`, 10 minutes) are kept in Redis under the hashed state. The callback
+path `/api/v1/auth/google`, 5 minutes) are kept in Redis under the hashed state. The callback
 (`{PUBLIC_URL}/api/v1/auth/google/callback`) uses the flow exactly once, checks the binding cookie,
 exchanges the code over TLS with the client secret, and verifies the ID token (RS256 against Google's
 JWKS, issuer, audience, `azp`, expiry, `iat`, nonce, subject, `email_verified`). It then applies the
@@ -495,15 +506,50 @@ Firebase.
 
 | Route | Per-IP (10/min, shared) | Extra | Turnstile |
 | --- | --- | --- | --- |
-| `login` | yes | 8 per (IP, email) per 5 min, Firebase mode only | as today: required when enabled, fails open on a Cloudflare outage |
-| `register` | yes | 10/h per IP, 3/h per email | action `signup`, fails closed (503) |
-| `forgot` | yes | 10/h per IP, 3/h per email | action `forgot`, fails closed (503) |
-| `google/start`, `google/callback` | yes | none | **not required**: a plain redirect that creates nothing and sends no mail |
+| `login` | yes | Firebase mode only: 8 per (IP, email) per 5 min, and 10 per email per 15 min from any address (429, counted for every email alike) | as today: required when enabled, fails open on a Cloudflare outage |
+| `register` | yes | 10/h per IP; one mail per mailbox per 2 min (silent) | action `signup`, fails closed (503) |
+| `forgot` | yes | 10/h per IP; one mail per mailbox per 2 min (silent) | action `forgot`, fails closed (503) |
+| `google/start` | yes | 5 per minute per IP | **not required**: a plain redirect that creates nothing and sends no mail |
+| `google/callback` | yes | none | not required |
 
-Per-email counters move whether or not the email has an account, so a 429 reveals nothing. Every new
+**Mail is never rate-limited per email with a 429.** Somebody who only knows an email must not be able to use
+up the owner's chance to ask for a reset, so a second request for the same mailbox within 2 minutes is answered
+like any other and quietly does nothing (the owner already holds a valid mail). The key folds `+tags`, Gmail dots
+and `googlemail.com` into one mailbox; it is set only after a mail really went out. A global 500 mails/hour budget
+is a second silent brake (it can be exhausted by an attacker who can pass Turnstile from many addresses; the
+failure mode is that mails pause for that hour, never that anyone gets in). The login limits are different:
+they count every attempt, for every email, so a 429 reveals nothing, and they do mean a third party can make one
+account's password sign-in wait for a while: the owner still has Forgot password and Google. A Firebase
+`TOO_MANY_ATTEMPTS` answer is a 429 of its own; our per-email limit trips before Firebase's. Counters are updated by
+one Lua call so the expiry can never be lost.
+
+**Refused sign-ins look alike.** In Firebase mode every refused password sign-in (no account, Google-only account,
+wrong password, migrated account) makes exactly one Firebase call (a decoy address when there is no record), takes
+at least 1.2 s plus jitter, and answers 401, or 503 for all of them during an outage. The cost: every refused login for an unknown address spends one Firebase `signInWithPassword` call (bounded by the per-IP limits), so many addresses together could burn Firebase's request quota; the wait also releases the database connection first, so a flood of refusals cannot hold the pool. Every new
 session still goes through the capacity gate at `GET /auth/me` (§4).
 
-### 6.9 Data
+### 6.9 Sessions end by generation
+
+`end_user_sessions(user)` is one Redis `INCR` of `session_gen:{user_id}`; a session carries the generation it was made
+under and stops working once the counter is higher. There is no keyspace scan, so it costs the same however often
+anyone triggers it. A password login reads the generation **before** it checks anything and creates the session
+under that value, so a Google link (or a password change) that lands in the middle of a login also kills the session
+that login was about to open. Sessions made before this existed have no generation and count as 0. Trade-off: the
+counter lives in Redis; if Redis evicted it, old sessions would revive, which is why Redis here must not use an
+eviction policy for these keys (it is not configured to).
+
+The Google link and the recording of a password account both take a row lock on `users` first
+(`signin_repo.lock_user`), so a password record can never be written for a user while a Google identity is being
+added to them.
+
+### Repairing a stray Firebase account
+
+If a log line says `firebase account made but NOT recorded`, a Firebase account for that address exists without a
+record (the database failed between the two steps). For a sign-in move it heals itself at the next sign-in. For
+create-account and forgot-password the account holds a discarded random password; delete it in the Firebase console
+(Authentication, Users) and the person can register or reset again.
+
+### 6.10 Data
 
 `users.password_hash` is nullable; `users.local_password_disabled` and `users.firebase_migrated_at` are
 new; `identities(provider, subject, user_id)` and `password_accounts(uid, user_id, email, origin,
