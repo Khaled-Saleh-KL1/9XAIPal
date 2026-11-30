@@ -29,8 +29,12 @@ async def start(c):
     return state, nonce, query, r
 
 
-async def google_login(c, goog, *, email="person@example.com", sub="g-123", verified=True, **override):
+async def google_login(c, goog, *, email="person@example.com", sub="g-123", verified=True, hd="example.com", **override):
+    """`hd` is Google's hosted-domain claim. The default makes example.com an authoritative domain
+    (a Workspace domain), so the tests about other rules can link by email; hd=None leaves the claim out."""
     state, nonce, _q, _r = await start(c)
+    if hd is not None:
+        override["hd"] = hd
     code = goog.grant(nonce=nonce, sub=sub, email=email, verified=verified, **override)
     return await c.get(CALLBACK, params={"code": code, "state": state})
 
@@ -314,3 +318,68 @@ async def test_google_works_alongside_firebase_mode(signin_client, goog, fb):
 async def test_start_is_rate_limited_per_address(signin_client, goog):
     codes = [(await signin_client.get("/api/v1/auth/google/start")).status_code for _ in range(6)]
     assert codes[:5] == [302] * 5 and codes[5] == 429
+
+
+# ── linking by email only when Google is authoritative for the domain ──────
+
+
+async def _password_still_works(c, email):
+    return (await c.post("/api/v1/auth/login", json={"email": email, "password": PW})).status_code
+
+
+@pytest.mark.parametrize("email", ["victim@gmail.com", "victim@googlemail.com", "Victim@GMAIL.com"])
+async def test_a_gmail_identity_may_link_by_email(signin_client, goog, email):
+    await make_local_user(email, PW)
+    r = await google_login(signin_client, goog, email=email, hd=None)
+    assert r.headers["location"] == "/"
+    assert [i["provider"] for i in await identities()] == ["google"]
+
+
+async def test_a_hosted_domain_equal_to_the_email_domain_may_link(signin_client, goog):
+    await make_local_user("victim@corp.example", PW)
+    r = await google_login(signin_client, goog, email="victim@corp.example", hd="Corp.Example")
+    assert r.headers["location"] == "/"
+    assert [i["provider"] for i in await identities()] == ["google"]
+
+
+@pytest.mark.parametrize("hd", [None, "other.example", "", 7])
+async def test_a_non_authoritative_identity_is_refused_and_changes_nothing(signin_client, goog, new_client, fb, hd, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    await make_local_user("victim@corp.example", PW)
+    owner = new_client()
+    assert await _password_still_works(owner, "victim@corp.example") == 200      # also the quiet move: a record exists
+    assert len(await records_for("victim@corp.example")) == 1
+    attacker = new_client()
+    r = await google_login(attacker, goog, email="victim@corp.example", hd=hd)
+    assert r.headers["location"].startswith("/#/signin?error=google")
+    assert await me_email(attacker) is None
+    assert await identities() == []
+    user = await user_row("victim@corp.example")
+    assert user["local_password_disabled"] is False
+    [rec] = await records_for("victim@corp.example")
+    assert rec["revoked"] is False
+    assert await me_email(owner) == "victim@corp.example"                        # their session was not ended
+    again = new_client()
+    assert await _password_still_works(again, "victim@corp.example") == 200      # and the password still works
+    ours = " ".join(x.getMessage() for x in caplog.records if x.name.startswith("app."))
+    assert "google_link_refused_not_authoritative" in ours and "victim@corp.example" not in ours
+    await owner.aclose(); await attacker.aclose(); await again.aclose()
+
+
+async def test_an_already_linked_subject_still_signs_in_on_a_non_authoritative_email(signin_client, goog):
+    await google_login(signin_client, goog, email="person@corp.example", hd="corp.example")   # linked while authoritative
+    signin_client.cookies.clear()
+    r = await google_login(signin_client, goog, email="person@corp.example", hd=None)
+    assert r.headers["location"] == "/" and await me_email(signin_client) == "person@corp.example"
+
+
+async def test_a_brand_new_email_still_creates_an_account_without_a_hosted_domain(signin_client, goog):
+    r = await google_login(signin_client, goog, email="fresh@corp.example", hd=None)
+    assert r.headers["location"] == "/" and await me_email(signin_client) == "fresh@corp.example"
+
+
+async def test_the_refusal_sends_the_browser_to_a_distinct_friendly_landing(signin_client, goog):
+    await make_local_user("victim@corp.example", PW)
+    r = await google_login(signin_client, goog, email="victim@corp.example", hd=None)
+    assert r.headers["location"] == "/#/signin?error=google_use_password"

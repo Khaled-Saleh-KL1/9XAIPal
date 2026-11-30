@@ -140,6 +140,7 @@ describe('Google', () => {
   it.each([
     ['google', /did not complete/],
     ['google_cancelled', /was cancelled/],
+    ['google_use_password', /the way you did before/],
   ] as const)('explains a %s callback in friendly words and drops it from the address', async (code, text) => {
     window.history.replaceState(null, '', `#/signin?error=${code}`);
     renderPage('signin', code);

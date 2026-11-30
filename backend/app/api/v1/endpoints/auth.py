@@ -244,6 +244,8 @@ async def forgot_password(
 _AFTER_SIGN_IN = "/"
 _AFTER_FAILURE = "/#/signin?error=google"
 _AFTER_CANCEL = "/#/signin?error=google_cancelled"
+# An account already exists at this address and Google cannot vouch for the mailbox: sign in the way you did before.
+_AFTER_USE_PASSWORD = "/#/signin?error=google_use_password"
 
 
 def _require_google() -> None:
@@ -306,7 +308,7 @@ async def google_callback(
         return finish(_AFTER_FAILURE)
     except signin.SignInRefused as exc:
         logger.info("google sign-in refused: %s", exc.code)
-        return finish(_AFTER_FAILURE)
+        return finish(_AFTER_USE_PASSWORD if exc.code == "not_authoritative" else _AFTER_FAILURE)
 
     out = finish(_AFTER_SIGN_IN)
     old = request.cookies.get(settings.session_cookie_name)

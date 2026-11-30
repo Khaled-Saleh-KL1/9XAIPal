@@ -472,6 +472,20 @@ async def _send_setup_mail(db: AsyncSession, user: dict) -> tuple[bool, bool]:
 # ── Google ───────────────────────────────────────────────────────────────────
 
 
+_GMAIL_DOMAINS = frozenset({"gmail.com", "googlemail.com"})
+
+
+def google_is_authoritative(identity: GoogleIdentity) -> bool:
+    """Whether Google can vouch that this person controls the mailbox's domain: a Gmail address
+    (Google runs that mail), or a Workspace account whose hosted domain (`hd`) is the address's own
+    domain. Any other verified address (an outside address registered with a Google account, a lapsed or
+    transferred domain) proves nothing about who owns an existing account at that address."""
+    domain = identity.email.rsplit("@", 1)[-1].strip().lower()
+    if not domain:
+        return False
+    return domain in _GMAIL_DOMAINS or (bool(identity.hd) and identity.hd.lower() == domain)
+
+
 async def google_sign_in(db: AsyncSession, identity: GoogleIdentity) -> dict:
     """The user for a verified Google identity, creating or linking as the rules say."""
     if not identity.email_verified:
@@ -506,6 +520,11 @@ async def google_sign_in(db: AsyncSession, identity: GoogleIdentity) -> dict:
                 continue
         if await signin_repo.has_identity(db, existing["id"], "google"):
             raise SignInRefused("other_google_account")
+        if not google_is_authoritative(identity):
+            # Nothing changes: the password path, its records and the sessions stay as they were, so the
+            # real owner keeps working and an outsider with a Google account at this address gets nowhere.
+            audit("google_link_refused_not_authoritative", existing["id"])
+            raise SignInRefused("not_authoritative")
         # Link. The user row is locked first, so a concurrent create-account or forgot-password cannot record
         # a password account for it between the checks below and the commit.
         locked = await signin_repo.lock_user(db, existing["id"])
