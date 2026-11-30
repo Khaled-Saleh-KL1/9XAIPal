@@ -206,7 +206,7 @@ Design and rules: [auth.md §6](../02-architecture/auth.md#6-firebase-and-google
   action `forgot`.
 * `POST /auth/login` is unchanged on the wire; `503` when Firebase is needed and unreachable.
 * `GET /auth/google/start` -> `302` to Google. `GET /auth/google/callback` -> `302` to `/` after signing in,
-  or to `/#/signin?error=google` / `/#/signin?error=google_cancelled`. No parameter changes the destination.
+  or to `/#/signin?error=google` / `/#/signin?error=google_cancelled` / `/#/signin?error=google_use_password`. No parameter changes the destination.
 
 ### `POST /auth/logout`
 

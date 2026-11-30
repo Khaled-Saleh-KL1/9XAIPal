@@ -18,3 +18,10 @@ Both are off until the settings below are set. Reference: [auth design](../02-ar
 ## Roll back
 
 Set `FIREBASE_AUTH_MODE=off` and recreate the api container. Password sign-in returns to the local hash at once. Users who never changed their password get in with their old one; users who changed or reset it through Firebase must use Google or wait for the switch to go back on (see auth.md 6.6). `users.password_hash` is never removed by this feature.
+
+## Watching for abuse
+
+- `mail volume is above the expected ceiling` (error) means more than 2000 reset/set-password mails in an hour: the global figure only alarms and never refuses, so look at the source addresses and set the real cap at the mail provider.
+- `google_link_refused_not_authoritative` (audit line) means a Google account on a non-Google domain tried to claim an existing account's address; nothing changed. Users on such domains keep signing in with their password.
+- A real user who Firebase throttles sees "Invalid email or password" for a few minutes (not a 429); Forgot password and Google are the way out.
+

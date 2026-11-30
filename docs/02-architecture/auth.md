@@ -410,8 +410,10 @@ else accounts:signUp(random discarded pw)
 
 ```text
 POST /auth/login (Firebase mode)
-  per-IP limit, per-(IP,email) limit (8 / 5 min), per-email limit (10 / 15 min, any address),
-  Turnstile (as today). Every REFUSED sign-in takes >= 1.2 s and answers the same 401.
+  per-IP limit, per-(IP,email) limit (8 / 5 min), per-IP failure limit (30 / 15 min), Turnstile (as today,
+  but fail CLOSED once the email has 5 failures in 15 min, and each further try waits 0.5 s more, up to 2.5 s).
+  There is NO per-email 429. Every REFUSED sign-in takes >= 1.2 s, answers the same 401 and is counted
+  (per email and per IP); a success is not counted and clears the email's count.
   │
   ├─ no such user, or user has a Google identity ........... dummy Argon2 verify + one decoy Firebase
   │                                                           sign-in (same cost, same outage answer) -> 401
@@ -420,9 +422,10 @@ POST /auth/login (Firebase mode)
   │       token uid / provider / email, lookup email all as recorded?  else 401 (+ end sessions)
   │       record unproven: passwordUpdatedAt > baseline? -> proven, local hash retired, sessions end
   │       record proven:   passwordUpdatedAt > seen?     -> change observed, sessions end
-  │     Firebase says TOO_MANY_ATTEMPTS ...................... 429 "wait, or use Forgot password"
-  │     refused ............................................... 401  (outage: 503, the same as for any
-  │                                                           refused email)
+  │     refused (wrong password, Firebase TOO_MANY_ATTEMPTS, a record whose email drifted, ...) .. 401
+  │                                                           (outage: 503, the same as for any refused
+  │                                                           email; the drifted-record case makes the
+  │                                                           decoy call first so it meets an outage too)
   │     record unproven: the local password is tried FIRST, and only for 15 minutes after the
   │       record was made; after that only a Firebase sign-in (the reset) counts
   └─ no record: local Argon2 check exactly as today; on success -> the quiet move (6.4), run AFTER the
@@ -498,7 +501,20 @@ JWKS, issuer, audience, `azp`, expiry, `iat`, nonce, subject, `email_verified`).
 identity rules (6.2): a known `(google, sub)` signs in; a new subject with an unknown email creates a
 password-less user; a new subject whose email belongs to an existing user links to it after cancelling the
 password path; a second Google subject with an email already linked to another Google subject is refused.
-The redirect afterwards is fixed: `/` on success, `/#/signin?error=google` (or `google_cancelled`) on any
+
+**Linking by email needs Google to be authoritative for the address.** Linking cancels the password path, so it
+only happens when Google can vouch for the mailbox: the address is `gmail.com` / `googlemail.com`, or the ID
+token's hosted-domain claim `hd` equals the address's own domain (a Workspace domain). A verified address on any
+other domain (an outside address registered with a Google account, a lapsed or transferred domain) is refused
+with `error=google_use_password` ("sign in the way you did before") and changes nothing: the password,
+its records and the sessions stay as they were (audit line `google_link_refused_not_authoritative`). A subject that is
+already linked still signs in whatever its address now is, and a brand-new address still creates an account.
+Residual risk, accepted: whoever holds a Google identity for `victim@corp.example` on a non-authoritative domain
+can create the row first, and the real owner's register/forgot then quietly does nothing (an account with a Google
+identity never gets a password identity). Firebase mode is off in production; if it is switched on for a
+non-Google domain, treat this as a known gap (fix would be a mailbox-proven set-password mail replacing a
+non-authoritative Google identity). SignalAct (`src/documentu/auth.py`) needs the same rule in its own change.
+The redirect afterwards is fixed: `/` on success, `/#/signin?error=google` (or `google_cancelled`, or `google_use_password` for the case above) on any
 failure. There is no `next` parameter, so nothing is an open redirect. No Google user is mirrored into
 Firebase.
 
@@ -506,22 +522,35 @@ Firebase.
 
 | Route | Per-IP (10/min, shared) | Extra | Turnstile |
 | --- | --- | --- | --- |
-| `login` | yes | Firebase mode only: 8 per (IP, email) per 5 min, and 10 per email per 15 min from any address (429, counted for every email alike) | as today: required when enabled, fails open on a Cloudflare outage |
-| `register` | yes | 10/h per IP; one mail per mailbox per 2 min (silent) | action `signup`, fails closed (503) |
-| `forgot` | yes | 10/h per IP; one mail per mailbox per 2 min (silent) | action `forgot`, fails closed (503) |
+| `login` | yes | Firebase mode only: 8 per (IP, email) per 5 min and 30 failures per IP per 15 min (429, the sender only); per email only a failure count (below), never a 429 | as today: required when enabled, fails open on a Cloudflare outage, except past 5 failures for that email in 15 min, then it fails closed (503) |
+| `register` | yes | 10/h per IP; per-mailbox claim and caps (silent, below); 10 mails/h per source IP | action `signup`, fails closed (503) |
+| `forgot` | yes | 10/h per IP; per-mailbox claim and caps (silent, below); 10 mails/h per source IP | action `forgot`, fails closed (503) |
 | `google/start` | yes | 5 per minute per IP | **not required**: a plain redirect that creates nothing and sends no mail |
 | `google/callback` | yes | none | not required |
 
 **Mail is never rate-limited per email with a 429.** Somebody who only knows an email must not be able to use
-up the owner's chance to ask for a reset, so a second request for the same mailbox within 2 minutes is answered
-like any other and quietly does nothing (the owner already holds a valid mail). The key folds `+tags`, Gmail dots
-and `googlemail.com` into one mailbox; it is set only after a mail really went out. A global 500 mails/hour budget
-is a second silent brake (it can be exhausted by an attacker who can pass Turnstile from many addresses; the
-failure mode is that mails pause for that hour, never that anyone gets in). The login limits are different:
-they count every attempt, for every email, so a 429 reveals nothing, and they do mean a third party can make one
-account's password sign-in wait for a while: the owner still has Forgot password and Google. A Firebase
-`TOO_MANY_ATTEMPTS` answer is a 429 of its own; our per-email limit trips before Firebase's. Counters are updated by
-one Lua call so the expiry can never be lost.
+up the owner's chance to ask for a reset. Before any work the background task claims a slot for the EXACT
+lower-cased address with one atomic Redis call (`SET NX EX 120`, so N concurrent requests send one mail), and the
+same call enforces a silent cap of 3 mails per hour and 10 per day for that address and a high ceiling (30 per hour)
+for the whole canonical mailbox (`+tags`, Gmail dots and `googlemail.com` folded), so a `+tag` farm cannot multiply
+the cap yet cannot block the real owner's exact address at a low limit (each `+tag` or dotted address is its own
+account with its own mail). When no mail went out (the send failed, or there was nothing to send) the claim and its
+counts are released at once so the owner can retry. Over a cap the request is answered like any other and does nothing.
+The mail budget is per source address (10 mails per hour, spent only after a send succeeded), so one abuser only
+exhausts their own address and the mailboxes they target. A global figure (2000 mails per hour) only logs an error
+(`mail volume is above the expected ceiling`): it never refuses, so it cannot be used to stop mail for everyone; watch
+for that line and set the real cap at the mail provider.
+
+**Sign-in has no per-email 429.** A per-email refusal would let a third party who can solve a Turnstile per try
+lock the owner out of the right password. Instead refused sign-ins are counted per email (15 min window, for every
+email alike, successes not counted). Past 5 failures the human check fails closed (a Cloudflare outage answers 503, not
+"let it through") and each try waits 0.5 s longer per extra failure (at most 2.5 s): the owner is slowed, never refused,
+and a correct password with a valid check always gets in. 429s come only from limits keyed by the sender's own
+address (per IP+email, per IP failures), which an attacker cannot use against another person. A Firebase
+`TOO_MANY_ATTEMPTS` answer is NOT a 429: Firebase throttles real accounts only, so it would show which emails have
+accounts. It answers the same 401 as a wrong password (the log carries a warning with the user id only). The cost: a real
+user whom Firebase throttles sees "Invalid email or password" for a few minutes, with Forgot password and Google as
+the way out. Counters are updated by one Lua call so the expiry can never be lost.
 
 **Refused sign-ins look alike.** In Firebase mode every refused password sign-in (no account, Google-only account,
 wrong password, migrated account) makes exactly one Firebase call (a decoy address when there is no record), takes
