@@ -22,8 +22,9 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email));
 
 -- Sign-in providers (Firebase password accounts, Google). All additive.
--- A Google-only account has no local password at all.
-ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+-- A Google-only account has no local password at all, so users.password_hash must allow NULL.
+-- That change is made by _relax_password_hash() in migrations.py, which looks first and only
+-- alters the column while it is still NOT NULL (an ALTER here would lock users on every start).
 -- TRUE once the local Argon2 hash may no longer open a session for this user:
 -- Google proved the mailbox, or the password was reset or changed in Firebase.
 -- The hash itself is left in place on purpose (rollback).

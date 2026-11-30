@@ -155,8 +155,19 @@ async def test_register_answers_the_same_whether_or_not_the_email_exists(signin_
     assert answers[0] == answers[1] == answers[2] == (202, CHECK, [])
 
 
-async def test_registering_twice_makes_one_firebase_account_and_resends_the_mail(signin_client, fb):
+async def clear_cooldown():
+    """Pretend the per-mailbox mail cooldown has run out."""
+    from app.core.redis import get_redis
+    r = get_redis()
+    for key in await r.keys("authrl:mail_sent:*"):
+        await r.delete(key)
+
+
+async def test_registering_twice_makes_one_firebase_account_and_resends_the_mail_after_the_cooldown(signin_client, fb):
     await register(signin_client)
+    await register(signin_client)                      # inside the cooldown: answered, nothing sent
+    assert fb.mails() == ["newbie@example.com"]
+    await clear_cooldown()
     await register(signin_client)
     sign_ups = [c for c in fb.calls if c[0] == "accounts:signUp"]
     assert len(sign_ups) == 1
@@ -168,6 +179,7 @@ async def test_register_failure_in_firebase_is_invisible_and_a_retry_repairs_it(
     fb.fail_next["signUp"] = "OPERATION_NOT_ALLOWED"
     assert (await register(signin_client)).status_code == 202
     assert await records_for("newbie@example.com") == [] and fb.mails() == []
+    await clear_cooldown()
     assert (await register(signin_client)).status_code == 202   # the hash-less account is retried, not stuck
     assert len(await records_for("newbie@example.com")) == 1 and fb.mails() == ["newbie@example.com"]
 
@@ -204,7 +216,11 @@ async def test_quiet_move_happy_path(signin_client, fb):
 async def test_a_wrong_local_password_never_reaches_firebase(signin_client, fb):
     await make_local_user("alice@example.com", PW)
     assert (await login(signin_client, "alice@example.com", "wrong password")).status_code == 401
-    assert fb.calls == []
+    # The only Firebase call is the decoy sign-in for a made-up address; neither the guess nor the real
+    # password, nor the real address, is sent anywhere.
+    assert [c[0] for c in fb.calls] == ["accounts:signInWithPassword"]
+    body = fb.calls[0][1]
+    assert "wrong password" not in body and PW not in body and "alice@example.com" not in body
 
 
 async def test_quiet_move_does_not_adopt_an_account_made_directly_in_firebase(signin_client, fb, caplog):
@@ -506,13 +522,13 @@ async def test_bad_id_tokens_are_refused(signin_client, fb, what):
 # ── limits and Turnstile ──────────────────────────────────────────────────
 
 
-async def test_register_and_forgot_are_limited_per_email(signin_client, fb):
-    for _ in range(3):
+async def test_register_and_forgot_are_never_answered_with_a_per_email_429(signin_client, fb):
+    # A third party who knows only an email must not be able to use up the owner's chance to ask.
+    for _ in range(4):
         assert (await register(signin_client, "spam@example.com")).status_code == 202
-    assert (await register(signin_client, "spam@example.com")).status_code == 429
-    for _ in range(3):
-        assert (await forgot(signin_client, "other@example.com")).status_code == 202   # unknown email: counted all the same
-    assert (await forgot(signin_client, "other@example.com")).status_code == 429
+    assert fb.mails() == ["spam@example.com"]          # one mail went out, the rest were quietly skipped
+    for _ in range(4):
+        assert (await forgot(signin_client, "other@example.com")).status_code == 202   # unknown email: same answer
 
 
 async def test_login_is_limited_per_address_and_email(signin_client, fb):

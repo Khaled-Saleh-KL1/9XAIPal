@@ -73,6 +73,26 @@ async def _apply_migrations_locked() -> None:
     await _ensure_recent_columns()
 
 
+async def _relax_password_hash() -> None:
+    """Let users.password_hash be NULL (Google-only accounts have no local password).
+    Checked first, so a database that already allows it is not touched: the ALTER takes a
+    short exclusive lock on users, and the API and both workers all run this at startup."""
+    try:
+        async with engine.begin() as conn:
+            nullable = (
+                await conn.execute(
+                    text(
+                        "SELECT is_nullable FROM information_schema.columns "
+                        "WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'password_hash'"
+                    )
+                )
+            ).scalar()
+            if nullable == "NO":
+                await conn.execute(text("ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL"))
+    except Exception as e:  # noqa: BLE001 - recovery path, never fatal
+        logger.warning(f"Could not relax users.password_hash: {str(e)[:200]}")
+
+
 async def _ensure_recent_columns() -> None:
     """Make sure columns added after the initial schema exist.
 
@@ -80,29 +100,6 @@ async def _ensure_recent_columns() -> None:
     partially failed due to the fragile split-on-; runner.
     """
     critical_alters = [
-        # Sign-in providers (schema.sql has the commented versions). A login
-        # that runs before these exist would crash, so they are repeated here.
-        "ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL",
-        "ALTER TABLE users ADD COLUMN IF NOT EXISTS local_password_disabled BOOLEAN NOT NULL DEFAULT FALSE",
-        "ALTER TABLE users ADD COLUMN IF NOT EXISTS firebase_migrated_at TIMESTAMPTZ",
-        """CREATE TABLE IF NOT EXISTS identities (
-            provider TEXT NOT NULL,
-            subject TEXT NOT NULL,
-            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            PRIMARY KEY (provider, subject)
-        )""",
-        """CREATE TABLE IF NOT EXISTS password_accounts (
-            uid TEXT PRIMARY KEY,
-            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            email TEXT NOT NULL,
-            origin TEXT NOT NULL CHECK (origin IN ('signup', 'forgot', 'migration')),
-            baseline_ms BIGINT NOT NULL,
-            seen_ms BIGINT NOT NULL,
-            proven BOOLEAN NOT NULL DEFAULT FALSE,
-            revoked BOOLEAN NOT NULL DEFAULT FALSE,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )""",
         "ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS progress_updated_at TIMESTAMPTZ",
         """CREATE TABLE IF NOT EXISTS reading_order_executions (
             document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -142,6 +139,30 @@ async def _ensure_recent_columns() -> None:
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )""",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email))",
+        # Sign-in providers (schema.sql has the commented versions). A login
+        # that runs before these exist would crash, so they are repeated here. They sit AFTER the
+        # users table below, which they reference. (password_hash DROP NOT NULL is done by
+        # _relax_password_hash(), only when it is still needed.)
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS local_password_disabled BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS firebase_migrated_at TIMESTAMPTZ",
+        """CREATE TABLE IF NOT EXISTS identities (
+            provider TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (provider, subject)
+        )""",
+        """CREATE TABLE IF NOT EXISTS password_accounts (
+            uid TEXT PRIMARY KEY,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            email TEXT NOT NULL,
+            origin TEXT NOT NULL CHECK (origin IN ('signup', 'forgot', 'migration')),
+            baseline_ms BIGINT NOT NULL,
+            seen_ms BIGINT NOT NULL,
+            proven BOOLEAN NOT NULL DEFAULT FALSE,
+            revoked BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )""",
         # Owner columns, nullable at the DB level — see the comment beside
         # documents.user_id in schema.sql for why. Application code requires
         # user_id as a non-Optional argument on every create_* path.
@@ -411,3 +432,5 @@ async def _ensure_recent_columns() -> None:
         except Exception as e:
             # Not fatal — the column may already exist or the DB is in a weird state.
             logger.debug(f"Ensure column skipped: {sql} -> {e}")
+
+    await _relax_password_hash()

@@ -27,7 +27,11 @@ export function AuthPage({ route }: { route: AuthRoute }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   useScreenRegion('auth', mainRef);
   const goHome = () => { requestRouteFocus(); leaveAuth(); };
-  useLayer(true, goHome);
+  // Escape leaves the page only while nothing has been typed: it must not throw away a half-filled form.
+  useLayer(true, () => {
+    const typed = Array.from(mainRef.current?.querySelectorAll('input') ?? []).some((i) => i.value.trim() !== '');
+    if (!typed) goHome();
+  });
 
   // The Google error is shown once, then dropped from the address so a reload starts clean.
   const [googleError] = useState(() => (route.error ? GOOGLE_ERRORS[route.error] : null));

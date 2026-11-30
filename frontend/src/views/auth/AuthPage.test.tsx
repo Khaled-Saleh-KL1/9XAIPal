@@ -115,6 +115,16 @@ describe('keyboard framework', () => {
     await userEvent.keyboard('{Escape}');
     expect(window.location.hash).toBe('#/paper/abc');
   });
+
+  it('Escape does not throw away a form that has been typed into', async () => {
+    window.history.replaceState(null, '', '#/signin');
+    renderPage('signin');
+    await screen.findByRole('button', { name: 'Create one' });
+    await userEvent.type(screen.getByLabelText('Email'), 'a@b.co');
+    await userEvent.keyboard('{Escape}');
+    expect(window.location.hash).toBe('#/signin');
+    expect(screen.getByLabelText('Email')).toHaveValue('a@b.co');
+  });
 });
 
 describe('Google', () => {

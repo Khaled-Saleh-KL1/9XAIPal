@@ -7,6 +7,19 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
+async def lock_user(session: AsyncSession, user_id: UUID) -> Optional[dict]:
+    """Lock the user's row for the rest of the transaction and return it (None if gone).
+    Linking a Google identity and recording a password account both take this lock first, so
+    one cannot slip in between the other's check and write: whichever comes second sees the
+    first one's committed result."""
+    result = await session.execute(
+        text("SELECT id, email, password_hash, local_password_disabled FROM users WHERE id = :u FOR UPDATE"),
+        {"u": user_id},
+    )
+    row = result.mappings().first()
+    return dict(row) if row else None
+
+
 async def get_identity(session: AsyncSession, provider: str, subject: str) -> Optional[dict]:
     result = await session.execute(
         text("SELECT provider, subject, user_id FROM identities WHERE provider = :p AND subject = :s"),
@@ -53,6 +66,7 @@ async def insert_record(
 ) -> bool:
     """Record an account OUR routes created. Refused (False) when the user has a
     Google identity: a password identity is never joined to such a user."""
+    await lock_user(session, user_id)  # see lock_user: serialises against a concurrent Google link
     result = await session.execute(
         text("""
             INSERT INTO password_accounts (uid, user_id, email, origin, baseline_ms, seen_ms, proven)

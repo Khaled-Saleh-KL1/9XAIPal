@@ -303,9 +303,7 @@ async function throwForUploadResponse(res: Response, fallback: string): Promise<
   let body: { detail?: string; message?: string; code?: string; queued?: number; limit?: number } | null = null;
   try {
     body = await res.json();
-    // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
-    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
-    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
+    if (body?.detail) detail = body.detail;
   } catch {
     // body not JSON or no detail; keep status-only message
   }
@@ -724,9 +722,7 @@ async function downloadExportImpl(
     let detail = `Export failed: ${res.status}`;
     try {
       const body = await res.json();
-      // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
-    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
-    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
+      if (body?.detail) detail = body.detail;
     } catch {
       // Keep the status-only message when the response is not JSON.
     }
@@ -975,9 +971,7 @@ async function askNoteStreamImpl(
     let detail = `HTTP ${res.status}`;
     try {
       const body = await res.json();
-      // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
-    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
-    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
+      if (body?.detail) detail = body.detail;
     } catch {
       // body not JSON; keep the status-only detail
     }
@@ -1221,9 +1215,7 @@ export async function askPaper(
     let detail = `HTTP ${res.status}`;
     try {
       const body = await res.json();
-      // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
-    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
-    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
+      if (body?.detail) detail = body.detail;
     } catch {
       // body not JSON; keep status-only detail
     }
@@ -1289,9 +1281,7 @@ async function askPaperStreamImpl(
     let detail = `HTTP ${res.status}`;
     try {
       const body = await res.json();
-      // FastAPI sends a list for a body that failed validation; only a sentence is worth showing.
-    if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
-    else if (Array.isArray(body?.detail)) detail = 'Please check the details and try again.';
+      if (body?.detail) detail = body.detail;
     } catch {
       // body not JSON; keep status-only detail
     }

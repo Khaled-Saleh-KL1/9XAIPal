@@ -66,12 +66,14 @@ async def public_config():
     return config
 
 
-async def _issue_session(request: Request, response: Response, user_id, *, rotate: bool) -> None:
+async def _issue_session(
+    request: Request, response: Response, user_id, *, rotate: bool, generation: int | None = None
+) -> None:
     if rotate:
         old = request.cookies.get(settings.session_cookie_name)
         if old:
             await delete_session(old)
-    token = await create_session(user_id)
+    token = await create_session(user_id, generation)
     _set_session_cookie(response, token)
 
 
@@ -128,6 +130,7 @@ async def login(
     request: Request,
     payload: LoginRequest,
     response: Response,
+    background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     _rl: None = Depends(enforce_auth_rate_limit),
 ):
@@ -135,15 +138,19 @@ async def login(
     # run and the password is still verified below: see app.core.turnstile.
     await turnstile.require_human(request, payload.turnstile_token, action="login", fail_open=True)
     if settings.firebase_enabled:
-        await auth_limits.hit("login_ip_email", f"{client_ip(request)}|{payload.email}")
+        await auth_limits.hit("login_ip_email", f"{client_ip(request)}|{payload.email}", signin.THROTTLED)
+        # Per account, from any address, and for every email alike (whether or not it has an account).
+        await auth_limits.hit("login_email", payload.email, signin.THROTTLED)
     # The password check lives in app.services.signin: with Firebase off it is the
     # local Argon2 verify (a real verify either way, so "no such account" and
     # "wrong password" take similar time); with it on, see the auth doc.
-    user = await signin.password_login(db, payload.email, payload.password)
+    user = await signin.password_login(db, payload.email, payload.password, background)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    await _issue_session(request, response, user["id"], rotate=settings.firebase_enabled)
+    await _issue_session(
+        request, response, user["id"], rotate=settings.firebase_enabled, generation=user.get("_session_gen")
+    )
     return UserResponse(**user)
 
 
@@ -210,7 +217,7 @@ async def register(
     if signin.ascii_email(payload.email) is None:
         raise HTTPException(status_code=422, detail=_ASCII_ONLY)
     await auth_limits.hit("register_ip", client_ip(request))
-    await auth_limits.hit("register_email", payload.email)
+    # No per-email 429 here: see auth_limits (a per-mailbox cooldown inside the background work).
     background.add_task(signin.request_password_setup, payload.email, payload.display_name, create=True)
     return _CHECK_EMAIL
 
@@ -226,7 +233,6 @@ async def forgot_password(
     _require_firebase_mode()
     await turnstile.require_human(request, payload.turnstile_token, action="forgot", fail_open=False)
     await auth_limits.hit("forgot_ip", client_ip(request))
-    await auth_limits.hit("forgot_email", payload.email)
     if signin.ascii_email(payload.email) is not None:
         background.add_task(signin.request_password_setup, payload.email, None, create=False)
     return _CHECK_EMAIL
@@ -256,11 +262,12 @@ def _binder_cookie_args() -> dict:
 
 
 @router.get("/google/start")
-async def google_start(_rl: None = Depends(enforce_auth_rate_limit)):
+async def google_start(request: Request, _rl: None = Depends(enforce_auth_rate_limit)):
     """Send the browser to Google. No Turnstile here: it is a plain redirect that
     creates nothing, and the per-IP limit already applies. Turnstile stays on the
     routes that create accounts or send mail (register, forgot) and on login."""
     _require_google()
+    await auth_limits.hit("google_start_ip", client_ip(request))  # each start keeps a small record in Redis
     url, binder = await google_oidc.begin()
     response = RedirectResponse(url, status_code=302)
     response.set_cookie(value=binder, max_age=google_oidc.FLOW_TTL_SECONDS, **_binder_cookie_args())

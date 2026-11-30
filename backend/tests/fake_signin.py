@@ -255,6 +255,10 @@ def fb(monkeypatch):
     monkeypatch.setattr(settings, "firebase_project_id", PROJECT_ID)
     monkeypatch.setattr(settings, "firebase_auth_mode", "on")
     monkeypatch.setattr(firebase, "_transport", fake.transport())
+    # Refused sign-ins are padded to a time floor in production; tests that are not about timing skip the wait.
+    from app.services import signin as signin_service
+    monkeypatch.setattr(signin_service, "FAIL_FLOOR_SECONDS", 0.0)
+    monkeypatch.setattr(signin_service, "FAIL_JITTER_SECONDS", 0.0)
     firebase.reset_key_cache()
     yield fake
     firebase.reset_key_cache()

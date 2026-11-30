@@ -312,5 +312,5 @@ async def test_google_works_alongside_firebase_mode(signin_client, goog, fb):
 
 
 async def test_start_is_rate_limited_per_address(signin_client, goog):
-    codes = [(await signin_client.get("/api/v1/auth/google/start")).status_code for _ in range(11)]
-    assert codes[:10] == [302] * 10 and codes[10] == 429
+    codes = [(await signin_client.get("/api/v1/auth/google/start")).status_code for _ in range(6)]
+    assert codes[:5] == [302] * 5 and codes[5] == 429
