@@ -763,12 +763,11 @@ async def test_the_exact_address_of_an_existing_account_is_exempt_from_the_canon
     for i in range(3):                                # variants with no account of their own use the allowance up
         await signin_client.post("/api/v1/auth/register", json={"email": f"farm+n{i}@example.com", "display_name": "F"}, headers=_ip(i))
     assert fb.mails() == ["farm+n0@example.com"]
-    await signin_client.post("/api/v1/auth/forgot", json={"email": "farm+n0@example.com"}, headers=_ip(30))   # an unproven variant shell: nothing
-    assert await auth_limits.claim_mail("farm+n9@example.com", "198.51.100.7", variant_cap=True) is False      # the cap is spent
-    assert await auth_limits.claim_mail("farm+acct@example.com", "198.51.100.8") is True   # an existing account's exact address is exempt
-    await auth_limits.release_mail("farm+acct@example.com", "198.51.100.8")
+    assert await auth_limits.claim_mail("farm+n9@example.com", "10.77.0.99", variant_cap=True) is False      # the cap is spent
+    assert await auth_limits.claim_mail("farm+acct@example.com", "10.77.0.98") is True   # an existing account's exact address is exempt
+    await auth_limits.release_mail("farm+acct@example.com", "10.77.0.98")
     from app.core.redis import get_redis
-    assert await get_redis().get(f"authrl:mail_canon_hour:{auth_limits._digest('farm@example.com')}") == "1"   # and it never counted
+    assert await get_redis().get(f"authrl:mail_canon_hour:{auth_limits._digest('10.77.0.0/24|farm@example.com')}") == "1"   # and it never counted
 
 
 async def test_variants_can_never_use_up_the_real_owners_allowance(signin_client, fb, monkeypatch):
@@ -782,17 +781,35 @@ async def test_variants_can_never_use_up_the_real_owners_allowance(signin_client
     assert fb.mails() == ["owner@example.com"]
 
 
-async def test_forgot_and_a_repeat_register_for_a_variant_shell_send_nothing(signin_client, fb):
+async def test_a_variant_with_no_established_account_at_its_mailbox_registers_and_is_mailed_again(signin_client, fb):
+    """+tag and dotted addresses can be real addresses: nothing is silent unless the plain mailbox is established."""
     assert (await register(signin_client, "shell+a@example.com")).status_code == 202
     assert fb.mails() == ["shell+a@example.com"]       # the first request makes the shell and sends its one mail
     await clear_cooldown()
-    answers = [await register(signin_client, "shell+a@example.com"), await forgot(signin_client, "shell+a@example.com"),
-               await register(signin_client, "shell+b@example.com")]
-    assert [(r.status_code, r.json()) for r in answers] == [(202, CHECK)] * 3
-    assert fb.mails() == ["shell+a@example.com", "shell+b@example.com"]   # shell+b is a NEW variant; shell+a got nothing more
+    answers = [await register(signin_client, "shell+a@example.com")]          # a repeat for an unproven shell at that exact address
     await clear_cooldown()
-    await forgot(signin_client, "shell+b@example.com")
-    assert len(fb.mails()) == 2
+    answers.append(await forgot(signin_client, "shell+a@example.com"))
+    answers.append(await register(signin_client, "shell+b@example.com"))
+    assert [(r.status_code, r.json()) for r in answers] == [(202, CHECK)] * 3
+    assert fb.mails() == ["shell+a@example.com"] * 3 + ["shell+b@example.com"]
+
+
+async def test_the_exact_variant_is_still_held_to_the_normal_per_address_limits(signin_client, fb):
+    assert (await register(signin_client, "shell+a@example.com")).status_code == 202
+    for _ in range(6):
+        await clear_cooldown()
+        await forgot(signin_client, "shell+a@example.com")
+    assert fb.mails() == ["shell+a@example.com"] * 3   # 3 an hour from one sender, as for any address
+
+
+async def test_an_unproven_variant_shell_is_silent_once_its_plain_mailbox_has_an_established_account(signin_client, fb):
+    assert (await register(signin_client, "late+a@example.com")).status_code == 202   # a shell made while the mailbox was free
+    await make_local_user("late@example.com", PW)                                    # then the owner's real account appears
+    before = len(fb.mails())
+    await clear_cooldown()
+    answers = [await register(signin_client, "late+a@example.com"), await forgot(signin_client, "late+a@example.com")]
+    assert [(r.status_code, r.json()) for r in answers] == [(202, CHECK)] * 2
+    assert len(fb.mails()) == before
 
 
 async def test_a_plain_shell_is_still_mailed_again_after_the_cooldown(signin_client, fb):
@@ -1112,3 +1129,13 @@ async def test_a_refusal_before_the_password_is_checked_does_not_count_as_a_gues
     for i in range(5):
         assert (await login_from(signin_client, i, "newbie@example.com", "wrong password")).status_code == 400   # no token
     assert await auth_limits.peek("login_fail_email", "newbie@example.com") == 0
+
+
+async def test_the_canonical_cap_is_per_source_prefix_so_one_sender_cannot_spend_anothers_allowance(fresh_redis, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "CANONICAL_HOURLY", (2, 3600))
+    monkeypatch.setattr(auth_limits, "CANONICAL_DAILY", (10, 86400))
+    mine = [await auth_limits.claim_mail(f"farm+{i}@example.com", f"198.51.100.{i + 1}", variant_cap=True) for i in range(4)]
+    assert mine == [True, True, False, False]          # one /24 spends its own two
+    other = await auth_limits.claim_mail("farm+9@example.com", "203.0.113.5", variant_cap=True)
+    assert other is True                               # a different prefix still has its allowance for the same mailbox

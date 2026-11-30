@@ -371,14 +371,16 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
     sender spends is the sender's own: see auth_limits (one mail per address per couple of minutes, a
     per-(source address, address) hourly and daily cap, the source address's own budget, a high
     per-address backstop, the source prefix's budget, and for a variant address with no account of its
-    own a per-canonical-mailbox cap; the global count only raises an alert). All are silent skips, never an error: somebody who
+    own a per-(source prefix, canonical mailbox) cap; the global count only raises an alert). All are silent skips, never an error: somebody who
     only knows an email must not be able to use up the owner's chance to ask. When no mail went out (a
     send failed, there was nothing to send) the claim is released, so the owner can retry at once.
 
     `create` also refuses to make a NEW address that is a variant of a mailbox already held by an
     established account (a +tag or a dotted Gmail address of it), answers the same and sends nothing; a
     shell that nobody set a password for does not count, so nobody can pre-empt the owner's own sign-up.
-    `/forgot` and a repeat `/register` for a variant shell that was never proven send nothing either."""
+    A variant address can be someone's real address, so silence applies ONLY when the mailbox has an established
+    account (this also covers `/forgot` and a repeat `/register` for a never-proven variant shell). Otherwise the exact
+    variant is registered and mailed under the normal per-address limits."""
     normalized = ascii_email(email)
     if normalized is None:
         return
@@ -397,8 +399,9 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
                 if await signin_repo.established_variant_exists(db, normalized, auth_limits.canonical_mailbox):
                     return
                 variant_cap = variant      # a variant with no account of its own shares its mailbox's silent cap
-            elif variant and await signin_repo.is_unproven_shell(db, user["id"]):
-                return                     # a variant shell nobody proved: nothing is sent (the owner's real address is not a variant)
+            elif variant and await signin_repo.is_unproven_shell(db, user["id"]) \
+                    and await signin_repo.established_variant_exists(db, normalized, auth_limits.canonical_mailbox):
+                return                     # a variant shell whose real mailbox has an established account: nothing is sent
             if not await auth_limits.claim_mail(normalized, client_ip, variant_cap=variant_cap):
                 return
             claimed = True

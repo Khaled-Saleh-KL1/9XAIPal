@@ -24,7 +24,7 @@ only a distributed flood reaches it.
     - a high per-address daily backstop that no honest owner reaches;
     - the source address's own hourly mail budget and its source PREFIX budget (IPv4 /24, IPv6 /48, a
       higher ceiling), reserved up front and given back when no mail goes;
-    - per canonical mailbox (+tags, Gmail dots and googlemail folded) an hourly and daily cap that applies
+    - per (source prefix, canonical mailbox) (+tags, Gmail dots and googlemail folded) an hourly and daily cap that applies
       ONLY to a variant address with no account of its own: the exact address of an existing account is
       exempt, so variants can never use up the owner's allowance.
   The GLOBAL mail count is ALERT-ONLY: over MAIL_GLOBAL_ALERT an error is logged (once per 5 minutes) and
@@ -75,7 +75,7 @@ MAILBOX_DAILY_BACKSTOP = (50, 86400)
 MAIL_IP_BUDGET = (10, 3600)
 # Mails per source prefix (IPv4 /24, IPv6 /48) and hour: higher than one address, so a hosting range cannot multiply it.
 MAIL_PREFIX_BUDGET = (30, 3600)
-# Mail to a VARIANT of a mailbox (a +tag or dotted Gmail address) that has no account of its own, per canonical mailbox.
+# Mail to a VARIANT of a mailbox (a +tag or dotted Gmail address) that has no account of its own, per (source prefix, canonical mailbox).
 CANONICAL_HOURLY = (5, 3600)
 CANONICAL_DAILY = (15, 86400)
 # All mails together, and all new accounts together: over these an ERROR is logged, nothing is refused.
@@ -199,8 +199,10 @@ def _mail_counters(address: str, source_ip: str, variant_cap: bool) -> list[tupl
         counters.append((_mail_key("mail_prefix", source_prefix(source_ip)), MAIL_PREFIX_BUDGET))
     if variant_cap:
         canonical = canonical_mailbox(address)
-        counters.append((_mail_key("mail_canon_hour", canonical), CANONICAL_HOURLY))
-        counters.append((_mail_key("mail_canon_day", canonical), CANONICAL_DAILY))
+        # keyed per (source prefix, canonical mailbox): one sender can never spend an allowance another sender (or the owner) shares
+        scope = f"{source_prefix(source_ip) if source_ip and source_ip != 'unknown' else '-'}|{canonical}"
+        counters.append((_mail_key("mail_canon_hour", scope), CANONICAL_HOURLY))
+        counters.append((_mail_key("mail_canon_day", scope), CANONICAL_DAILY))
     return counters
 
 
@@ -209,7 +211,7 @@ async def claim_mail(address: str, source_ip: str = "", *, variant_cap: bool = F
     (skip silently) while a mail went out recently, when this source address (or its prefix) already asked
     for this address too often or used up its mail budget, when the address is over its high backstop, or,
     with ``variant_cap`` (a variant address that has no account of its own), when its canonical mailbox
-    is over the variant cap. The global count only raises an alert. A True answer must be followed by
+    is over the variant cap for this source prefix. The global count only raises an alert. A True answer must be followed by
     release_mail (same arguments) unless the mail really went out."""
     address = address.strip().lower()
     counters = _mail_counters(address, source_ip, variant_cap)

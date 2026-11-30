@@ -545,9 +545,10 @@ enforces, all silently (the request is answered like any other and does nothing)
 3. a backstop of 50 mails per day per address, which only a distributed flood reaches;
 4. the source's own budget of 10 mails per hour, and the budget of its source PREFIX (IPv4 /24, IPv6 /48) of 30 per
    hour, both reserved in the same call (not read, then spent) and given back when no mail went out;
-5. per canonical mailbox (`+tags`, Gmail dots, `googlemail.com` folded) 5 per hour and 15 per day, which applies ONLY
-   to a variant address that has no account of its own. The exact address of an existing account is exempt from
-   this cap (it has its own per-address caps above), so variants can never use up the owner's allowance.
+5. per (source prefix, canonical mailbox) (`+tags`, Gmail dots, `googlemail.com` folded) 5 per hour and 15 per day,
+   which applies ONLY to a variant address that has no account of its own. It is keyed per source prefix, never on the
+   canonical mailbox alone, so one sender cannot use up an allowance that the owner or another sender shares. The exact
+   address of an existing account is exempt from this cap (it has its own per-address caps above).
 
 All hard limits are keyed by something an attacker cannot share with a victim (the sender's own address or prefix, an
 exact address, or a mailbox's variants). The GLOBAL counts (mails per hour, 3000; new accounts per hour, 600) are
@@ -561,15 +562,15 @@ answered with the same 202:
 
 - a NEW address that is a variant of a mailbox already held by an established account (one with a password, a Google
   identity or a proven password record) makes nothing and sends nothing;
-- `/forgot`, and a repeat `/register`, for a variant address whose account is a shell that was never proven (no
-  password, no Google identity, no proven record) send nothing. The first `/register` of a variant makes the shell and
-  sends its one mail. A shell for the plain address is mailed again as before, and a variant account with a proven
-  password or a local password is mailed as before;
+- a variant address can be someone's real address, so silence applies ONLY when its canonical mailbox already has an
+  established account. `/forgot`, and a repeat `/register`, for a never-proven variant shell send nothing in that case.
+  When the canonical mailbox has no established account, the exact variant address registers and is mailed under the
+  normal per-address limits (atomic 120 s claim, 3 per hour and 10 per day per sender), including a repeat for an
+  unproven shell at that exact address. A variant account with a proven or local password is mailed as before;
 - a registered-but-unfinished shell does not hold a mailbox, so nobody can use one to keep the real owner from signing up.
 
-Cost: a person who really wants a second, tagged account on a mailbox that already has one cannot create it through
-sign-up, and a person who registered a tagged address and lost the first mail has to wait for no resend (use the plain
-address or Google).
+Cost: a person who really wants a second, tagged account on a mailbox that already has an established account cannot
+create it through sign-up (use the plain address or Google).
 
 **Sign-in has no per-account lock, ever.** A counter that any sender can raise must never refuse the owner's correct
 credentials. Every password attempt is counted for its account first and atomically (15 min window, the same for every
