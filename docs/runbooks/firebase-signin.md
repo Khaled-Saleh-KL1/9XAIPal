@@ -21,7 +21,8 @@ Set `FIREBASE_AUTH_MODE=off` and recreate the api container. Password sign-in re
 
 ## Watching for abuse
 
-- `mail volume is above the expected ceiling` (error) means more than 2000 reset/set-password mails in an hour: the global figure only alarms and never refuses, so look at the source addresses and set the real cap at the mail provider.
+- `mail volume reached the hard ceiling` (error) means 3000 reset/set-password mails were sent in an hour and new mails are being skipped silently until the count drops (the owners of skipped requests can retry later): look at the source addresses, and also set a cap at the mail provider. `new account skipped: a sign-up ceiling is reached` (warning) is the same brake for new sign-ups (600 per hour).
+- With Turnstile not configured, an account that has had 30 failed password attempts in 15 minutes refuses password sign-in for the rest of that window (generic "too many attempts" 429); the owner uses Forgot password. With Turnstile configured this never happens.
 - `google_link_refused_not_authoritative` (audit line) means a Google account on a non-Google domain tried to claim an existing account's address; nothing changed. Users on such domains keep signing in with their password.
 - A real user who Firebase throttles sees "Invalid email or password" for a few minutes (not a 429); Forgot password and Google are the way out.
 

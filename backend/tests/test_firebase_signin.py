@@ -673,9 +673,9 @@ async def test_the_fourth_request_in_an_hour_is_skipped_silently_with_the_same_a
     assert fb.mails() == ["legacy@example.com"] * 3
 
 
-async def test_the_daily_cap_is_ten_and_the_canonical_ceiling_is_generous(signin_client, fb, monkeypatch):
+async def test_the_daily_cap_is_ten_per_sender_and_address(signin_client, fb, monkeypatch):
     from app.core import auth_limits
-    monkeypatch.setattr(auth_limits, "MAILBOX_HOURLY", (100, 3600))
+    monkeypatch.setattr(auth_limits, "PAIR_HOURLY", (100, 3600))
     await make_local_user("legacy@example.com", PW)
     for _ in range(12):
         await clear_cooldown()
@@ -683,17 +683,86 @@ async def test_the_daily_cap_is_ten_and_the_canonical_ceiling_is_generous(signin
     assert len(fb.mails()) == 10
 
 
-async def test_a_tag_farm_is_stopped_by_the_canonical_ceiling_not_by_the_owners_cap(signin_client, fb, monkeypatch):
+async def test_a_third_party_cannot_spend_the_owners_hourly_or_daily_mail_slots(signin_client, fb):
+    """The attacker pays for its own caps: it is stopped at 3 an hour, and the owner (another sender) still gets a mail."""
+    await make_local_user("victim@example.com", PW)
+    for _ in range(8):
+        await clear_cooldown()                          # the attacker waits out the short claim each time
+        r = await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(1))
+        assert r.status_code == 202
+    assert fb.mails() == ["victim@example.com"] * 3     # the attacker was held to its own 3
+    await clear_cooldown()
+    owner = await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(2))
+    assert owner.status_code == 202 and fb.mails() == ["victim@example.com"] * 4   # the owner is not locked out
+
+
+async def test_the_per_address_daily_backstop_only_stops_a_distributed_flood(signin_client, fb, monkeypatch):
     from app.core import auth_limits
-    monkeypatch.setattr(auth_limits, "CANONICAL_HOURLY", (3, 3600))
+    monkeypatch.setattr(auth_limits, "MAILBOX_DAILY_BACKSTOP", (3, 86400))
+    await make_local_user("victim@example.com", PW)
     for i in range(6):
-        await make_local_user(f"v+{i}@example.com", PW)
+        await clear_cooldown()
+        await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(i))
+    assert len(fb.mails()) == 3
+
+
+async def test_tagged_variants_of_one_mailbox_never_use_up_the_real_addresss_mail(signin_client, fb):
     await make_local_user("v@example.com", PW)
     for i in range(6):
-        r = await signin_client.post("/api/v1/auth/forgot", json={"email": f"v+{i}@example.com"}, headers=_ip(i))
-        assert r.status_code == 202
-    assert len(fb.mails()) == 3                                   # the farm hit the ceiling
-    assert "v@example.com" not in fb.mails()
+        await make_local_user(f"v+{i}@example.com", PW)
+    for i in range(6):
+        await signin_client.post("/api/v1/auth/forgot", json={"email": f"v+{i}@example.com"}, headers=_ip(i))
+    r = await signin_client.post("/api/v1/auth/forgot", json={"email": "v@example.com"}, headers=_ip(50))
+    assert r.status_code == 202 and "v@example.com" in fb.mails() and len(fb.mails()) == 7
+
+
+async def test_registering_a_variant_of_a_mailbox_with_an_established_account_makes_nothing(signin_client, fb):
+    await make_local_user("owner@gmail.com", PW)
+    for variant in ("owner+x@gmail.com", "o.wner@gmail.com", "owner@googlemail.com"):
+        r = await register(signin_client, variant)
+        assert r.status_code == 202 and r.json() == CHECK
+        assert await user_row(variant) is None
+    assert fb.mails() == []
+
+
+async def test_an_unfinished_shell_does_not_keep_the_owner_from_signing_up(signin_client, fb):
+    assert (await register(signin_client, "victim+a@gmail.com")).status_code == 202   # an attacker's shell
+    assert await user_row("victim+a@gmail.com") is not None
+    await clear_cooldown()
+    r = await signin_client.post("/api/v1/auth/register", json={"email": "victim@gmail.com", "display_name": "V"}, headers=_ip(9))
+    assert r.status_code == 202 and "victim@gmail.com" in fb.mails()
+    assert await user_row("victim@gmail.com") is not None
+
+
+async def test_new_variants_of_one_mailbox_are_capped_but_the_plain_address_is_not(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "VARIANT_CREATE_PER_MAILBOX", (2, 3600))
+    for i in range(4):
+        await register(signin_client, f"farm+{i}@example.com")
+    assert sorted(fb.mails()) == ["farm+0@example.com", "farm+1@example.com"]
+    assert await user_row("farm+3@example.com") is None
+    r = await signin_client.post("/api/v1/auth/register", json={"email": "farm@example.com", "display_name": "F"}, headers=_ip(9))
+    assert r.status_code == 202 and "farm@example.com" in fb.mails()
+
+
+async def test_a_variant_account_that_already_exists_still_gets_its_reset_mail_after_the_cap(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    await make_local_user("farm+0@example.com", PW)
+    monkeypatch.setattr(auth_limits, "VARIANT_CREATE_PER_MAILBOX", (0, 3600))
+    await forgot(signin_client, "farm+0@example.com")
+    assert fb.mails() == ["farm+0@example.com"]
+
+
+async def test_a_failed_sign_up_gives_the_creation_count_back(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    from app.core.redis import get_redis
+    monkeypatch.setattr(auth_limits, "VARIANT_CREATE_PER_MAILBOX", (1, 3600))
+    fb.fail_next["signUp"] = "OPERATION_NOT_ALLOWED"
+    await register(signin_client, "farm+0@example.com")
+    assert await user_row("farm+0@example.com") is None
+    await clear_cooldown()
+    await register(signin_client, "farm+0@example.com")
+    assert fb.mails() == ["farm+0@example.com"]
 
 
 async def test_the_mail_budget_is_per_address_so_one_abuser_cannot_use_it_up_for_everyone(signin_client, fb, monkeypatch):
@@ -719,15 +788,70 @@ async def test_a_failed_send_does_not_spend_the_address_budget(signin_client, fb
     assert fb.mails() == ["b@example.com"]
 
 
-async def test_the_global_ceiling_only_raises_an_alarm_and_never_stops_mail(signin_client, fb, monkeypatch, caplog):
+async def test_the_global_hard_ceiling_stops_a_flood_and_logs_an_error(signin_client, fb, monkeypatch, caplog):
     from app.core import auth_limits
-    monkeypatch.setattr(auth_limits, "MAIL_GLOBAL_ALERT", (1, 3600))
-    for name in "abc":
+    monkeypatch.setattr(auth_limits, "MAIL_GLOBAL_HARD", (2, 3600))
+    for name in "abcd":
         await make_local_user(f"{name}@example.com", PW)
-    for i, name in enumerate("abc"):
-        await signin_client.post("/api/v1/auth/forgot", json={"email": f"{name}@example.com"}, headers=_ip(i))
-    assert len(fb.mails()) == 3
-    assert any(r.levelno >= logging.ERROR and "mail volume" in r.getMessage() for r in caplog.records)
+    for i, name in enumerate("abcd"):
+        r = await signin_client.post("/api/v1/auth/forgot", json={"email": f"{name}@example.com"}, headers=_ip(i))
+        assert r.status_code == 202                           # the same answer, silently skipped
+    assert len(fb.mails()) == 2
+    assert sum(1 for r in caplog.records if r.levelno >= logging.ERROR and "hard ceiling" in r.getMessage()) == 1
+
+
+async def test_a_skipped_mail_gives_back_the_global_and_source_counts(signin_client, fb):
+    from app.core.redis import get_redis
+    await make_local_user("legacy@example.com", PW)
+    fb.fail_next["sendOobCode"] = "OPERATION_NOT_ALLOWED"
+    await forgot(signin_client, "legacy@example.com")
+    assert await get_redis().keys("authrl:mail_*") == []
+
+
+async def test_the_new_account_hard_ceiling_stops_a_sign_up_flood(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "NEW_ACCOUNT_GLOBAL_HARD", (2, 3600))
+    for i in range(4):
+        r = await signin_client.post("/api/v1/auth/register", json={"email": f"s{i}@example.com", "display_name": "S"}, headers=_ip(i))
+        assert r.status_code == 202
+    assert len(fb.mails()) == 2 and await user_row("s3@example.com") is None
+
+
+async def test_the_source_budget_is_reserved_atomically_so_a_burst_cannot_overshoot_it(fresh_redis, monkeypatch):
+    import asyncio
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "MAIL_IP_BUDGET", (3, 3600))
+    results = await asyncio.gather(*[auth_limits.claim_mail(f"u{i}@example.com", "10.1.1.1") for i in range(12)])
+    assert sum(results) == 3
+    await auth_limits.release_mail("u0@example.com", "10.1.1.1") if results[0] else None
+    assert await auth_limits.claim_mail("late@example.com", "10.1.1.1") is True      # a released unit is usable again
+
+
+def test_ipv6_sources_are_grouped_by_their_64():
+    from app.core.auth_limits import source_key
+    assert source_key("2001:db8:1:2:aaaa::1") == source_key("2001:db8:1:2:bbbb:cccc::9") == "2001:db8:1:2::/64"
+    assert source_key("2001:db8:1:3::1") != source_key("2001:db8:1:2::1")
+    assert source_key("::ffff:203.0.113.5") == "203.0.113.5" and source_key("203.0.113.5") == "203.0.113.5"
+    assert source_key("unknown") == "unknown"
+
+
+async def test_every_per_address_limit_counts_an_ipv6_64_as_one_sender(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setitem(auth_limits.LIMITS, "forgot_ip", (2, 3600))
+    codes = []
+    for i in range(4):
+        r = await signin_client.post("/api/v1/auth/forgot", json={"email": "a@example.com"}, headers={"X-Real-IP": f"2001:db8:5:6:{i:x}::1"})
+        codes.append(r.status_code)
+    assert codes == [202, 202, 429, 429]
+    other = await signin_client.post("/api/v1/auth/forgot", json={"email": "a@example.com"}, headers={"X-Real-IP": "2001:db8:5:7::1"})
+    assert other.status_code == 202
+
+
+async def test_the_mail_budget_follows_the_64_too(fresh_redis, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "MAIL_IP_BUDGET", (1, 3600))
+    assert await auth_limits.claim_mail("a@example.com", "2001:db8:9:9::1") is True
+    assert await auth_limits.claim_mail("b@example.com", "2001:db8:9:9:ffff::2") is False
 
 
 # ── hardening round: a per-email counter never refuses correct credentials ──
@@ -823,3 +947,65 @@ async def test_one_address_that_keeps_failing_is_limited_on_its_own(signin_clien
     codes = [(await login_from(signin_client, 1, f"user{i}@example.com", "nope nope nope")).status_code for i in range(5)]
     assert codes == [401, 401, 401, 429, 429]
     assert (await login_from(signin_client, 2, "user0@example.com", "nope nope nope")).status_code == 401   # other addresses are untouched
+
+
+async def test_an_unknown_source_address_is_never_counted_or_refused(signin_client, fb, monkeypatch):
+    """When the proxy setup breaks, every user shares "unknown": the per-address limits must not lock them all out."""
+    from app.api.v1.endpoints import auth as auth_endpoint
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_endpoint, "client_ip", lambda request: "unknown")
+    monkeypatch.setattr(auth_limits, "LOGIN_FAIL_IP", (2, 900))
+    monkeypatch.setitem(auth_limits.LIMITS, "login_ip_email", (2, 300))
+    await proven_new_account(signin_client, fb)
+    codes = [(await login(signin_client, "newbie@example.com", "wrong password")).status_code for _ in range(5)]
+    assert codes == [401] * 5
+    assert (await login(signin_client, "newbie@example.com", PW)).status_code == 200
+
+
+async def test_the_failure_count_is_taken_up_front_so_a_burst_cannot_slip_under_the_threshold(signin_client, fb):
+    import asyncio
+    from app.core import auth_limits
+    await proven_new_account(signin_client, fb)
+    answers = await asyncio.gather(*[login_from(signin_client, i, "newbie@example.com", "wrong password") for i in range(10)])
+    assert [r.status_code for r in answers] == [401] * 10
+    assert await auth_limits.peek("login_fail_email", "newbie@example.com") == 10
+
+
+async def test_without_a_human_check_a_heavily_attacked_account_refuses_password_sign_in_with_the_generic_answer(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "LOGIN_LOCK_AFTER", 6)
+    await proven_new_account(signin_client, fb)
+    for i in range(6):
+        assert (await login_from(signin_client, i, "newbie@example.com", "wrong password")).status_code == 401
+    locked = await login_from(signin_client, 99, "newbie@example.com", PW)
+    assert locked.status_code == 429 and "Forgot password" in locked.json()["detail"] and "retry-after" in locked.headers
+    ghost = await login_from(signin_client, 98, "ghost@example.com", "x")
+    assert ghost.status_code == 401                                                        # another account is untouched
+    for i in range(6):
+        await login_from(signin_client, 200 + i, "ghost@example.com", "wrong password")
+    same = await login_from(signin_client, 97, "ghost@example.com", "x")
+    assert (same.status_code, same.json()) == (locked.status_code, locked.json())          # unknown email: the same answer
+    # the refused tries did not count, so the lock does not grow, and Forgot password still works for the owner
+    assert await auth_limits.peek("login_fail_email", "newbie@example.com") == 6
+    await clear_cooldown()
+    assert (await forgot(signin_client, "newbie@example.com")).status_code == 202
+
+
+async def test_with_a_human_check_configured_the_account_is_never_locked_out_of_the_right_password(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "LOGIN_LOCK_AFTER", 6)
+    await proven_new_account(signin_client, fb)
+    enforce_turnstile(monkeypatch, "login")
+    for i in range(8):
+        assert (await login_from(signin_client, i, "newbie@example.com", "wrong password", turnstile_token="t")).status_code == 401
+    assert (await login_from(signin_client, 99, "newbie@example.com", PW, turnstile_token="t")).status_code == 200
+    assert await auth_limits.peek("login_fail_email", "newbie@example.com") == 0
+
+
+async def test_a_refusal_before_the_password_is_checked_does_not_count_as_a_guess(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    await proven_new_account(signin_client, fb)
+    enforce_turnstile(monkeypatch, "login")
+    for i in range(5):
+        assert (await login_from(signin_client, i, "newbie@example.com", "wrong password")).status_code == 400   # no token
+    assert await auth_limits.peek("login_fail_email", "newbie@example.com") == 0

@@ -122,3 +122,32 @@ async def delete_unused_user(session: AsyncSession, user_id: UUID) -> None:
         """),
         {"u": user_id},
     )
+
+
+async def established_variant_exists(session: AsyncSession, address: str, canonical_of) -> bool:
+    """Whether another address that reaches the same mailbox as `address` (a +tag, a dotted Gmail
+    address) already belongs to an ESTABLISHED account: one with a password, a Google identity or a
+    proven password record. A shell that was only registered and never finished does not count, so
+    nobody can use one to keep the real owner from signing up. `canonical_of` maps an address to its
+    mailbox key (auth_limits.canonical_mailbox)."""
+    address = address.strip().lower()
+    local, _, domain = canonical_of(address).partition("@")
+    if not local:
+        return False
+    domains = ["gmail.com", "googlemail.com"] if domain in ("gmail.com", "googlemail.com") else [domain]
+    result = await session.execute(
+        text("""
+            SELECT 1 FROM users u
+            WHERE split_part(lower(u.email), '@', 2) = ANY(:domains)
+              AND (CASE WHEN split_part(lower(u.email), '@', 2) IN ('gmail.com', 'googlemail.com')
+                        THEN replace(split_part(split_part(lower(u.email), '@', 1), '+', 1), '.', '')
+                        ELSE split_part(split_part(lower(u.email), '@', 1), '+', 1) END) = :local
+              AND lower(u.email) <> :address
+              AND (u.password_hash IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id)
+                   OR EXISTS (SELECT 1 FROM password_accounts p WHERE p.user_id = u.id AND p.proven AND NOT p.revoked))
+            LIMIT 1
+        """),
+        {"domains": domains, "local": local, "address": address},
+    )
+    return result.first() is not None
