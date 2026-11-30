@@ -13,6 +13,7 @@ import './auth.css';
 const GOOGLE_ERRORS = {
   google: 'Google sign-in did not complete. Please try again, or use your email instead.',
   google_cancelled: 'Google sign-in was cancelled. You can try again whenever you like.',
+  google_use_password: 'An account with this address already exists. Please sign in the way you did before (with your password), or use Forgot password.',
 } as const;
 
 const TITLES = {

@@ -7,6 +7,8 @@ keeps same-site and local deployments protected. JSON POSTs require a CORS
 preflight, and CORSMiddleware only allows explicit configured origins.
 """
 
+import asyncio
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import IntegrityError
@@ -136,17 +138,55 @@ async def login(
 ):
     # Open on a Cloudflare outage, because the per-IP limit above has already
     # run and the password is still verified below: see app.core.turnstile.
-    await turnstile.require_human(request, payload.turnstile_token, action="login", fail_open=True)
-    if settings.firebase_enabled:
-        await auth_limits.hit("login_ip_email", f"{client_ip(request)}|{payload.email}", signin.THROTTLED)
-        # Per account, from any address, and for every email alike (whether or not it has an account).
-        await auth_limits.hit("login_email", payload.email, signin.THROTTLED)
+    # Firebase mode adds, per email (the count moves for unknown emails too, so nothing is revealed):
+    # after LOGIN_STRICT_AFTER failures the human check fails CLOSED and each try is slowed a little.
+    # There is never a 429 on the email: it would let anybody lock the owner out of the right password.
+    # Firebase mode requires Turnstile (settings.firebase_enabled), so the fresh solve each try needs is what
+    # bounds guessing at one account (residual risks: docs/02-architecture/auth.md, "Limits").
+    ip = client_ip(request)
+    sender = auth_limits.source_key(ip)
+    counted = False
+    attempts = 0
+    try:
+        if settings.firebase_enabled:
+            # Count this attempt for the account now (atomic), so the thresholds hold under concurrency.
+            attempts = await auth_limits.begin_login_attempt(payload.email)
+            counted = True
+        failures = max(attempts - 1, 0)                 # the failures before this attempt
+        strict = failures >= auth_limits.LOGIN_STRICT_AFTER
+        await turnstile.require_human(request, payload.turnstile_token, action="login", fail_open=not strict)
+        if settings.firebase_enabled:
+            # These only ever hurt the sender: the counters are keyed by the sender's own address (never by
+            # "unknown", which every user would share).
+            if ip != "unknown":
+                await auth_limits.hit("login_ip_email", f"{sender}|{payload.email}", signin.THROTTLED)
+                await auth_limits.refuse_if_failing(ip, signin.THROTTLED)
+            if strict:
+                await asyncio.sleep(
+                    min(failures - auth_limits.LOGIN_STRICT_AFTER + 1, auth_limits.LOGIN_SLOW_MAX_STEPS)
+                    * auth_limits.LOGIN_SLOW_STEP
+                )
+    except Exception:
+        # Refused before any password was checked (a failed human check, a sender limit): not a guess.
+        if counted:
+            await auth_limits.refund_login_attempt(payload.email)
+        raise
     # The password check lives in app.services.signin: with Firebase off it is the
     # local Argon2 verify (a real verify either way, so "no such account" and
     # "wrong password" take similar time); with it on, see the auth doc.
-    user = await signin.password_login(db, payload.email, payload.password, background)
+    try:
+        user = await signin.password_login(db, payload.email, payload.password, background)
+    except HTTPException:
+        # An outage or Firebase's own throttle says nothing about the password: not a failed guess.
+        if counted:
+            await auth_limits.refund_login_attempt(payload.email)
+        raise
     if not user:
+        if settings.firebase_enabled:
+            await auth_limits.record_login_failure(ip)
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    if settings.firebase_enabled and attempts:
+        await auth_limits.clear("login_fail_email", payload.email)
 
     await _issue_session(
         request, response, user["id"], rotate=settings.firebase_enabled, generation=user.get("_session_gen")
@@ -216,9 +256,9 @@ async def register(
     await turnstile.require_human(request, payload.turnstile_token, action="signup", fail_open=False)
     if signin.ascii_email(payload.email) is None:
         raise HTTPException(status_code=422, detail=_ASCII_ONLY)
-    await auth_limits.hit("register_ip", client_ip(request))
-    # No per-email 429 here: see auth_limits (a per-mailbox cooldown inside the background work).
-    background.add_task(signin.request_password_setup, payload.email, payload.display_name, create=True)
+    await auth_limits.hit("register_ip", auth_limits.source_key(client_ip(request)))
+    # No per-email 429 here: see auth_limits (a per-mailbox claim and caps inside the background work).
+    background.add_task(signin.request_password_setup, payload.email, payload.display_name, create=True, client_ip=client_ip(request))
     return _CHECK_EMAIL
 
 
@@ -232,9 +272,9 @@ async def forgot_password(
     """Send the reset mail when the email has an account that can use it. Always the same answer."""
     _require_firebase_mode()
     await turnstile.require_human(request, payload.turnstile_token, action="forgot", fail_open=False)
-    await auth_limits.hit("forgot_ip", client_ip(request))
+    await auth_limits.hit("forgot_ip", auth_limits.source_key(client_ip(request)))
     if signin.ascii_email(payload.email) is not None:
-        background.add_task(signin.request_password_setup, payload.email, None, create=False)
+        background.add_task(signin.request_password_setup, payload.email, None, create=False, client_ip=client_ip(request))
     return _CHECK_EMAIL
 
 
@@ -244,6 +284,8 @@ async def forgot_password(
 _AFTER_SIGN_IN = "/"
 _AFTER_FAILURE = "/#/signin?error=google"
 _AFTER_CANCEL = "/#/signin?error=google_cancelled"
+# An account already exists at this address and Google cannot vouch for the mailbox: sign in the way you did before.
+_AFTER_USE_PASSWORD = "/#/signin?error=google_use_password"
 
 
 def _require_google() -> None:
@@ -267,7 +309,7 @@ async def google_start(request: Request, _rl: None = Depends(enforce_auth_rate_l
     creates nothing, and the per-IP limit already applies. Turnstile stays on the
     routes that create accounts or send mail (register, forgot) and on login."""
     _require_google()
-    await auth_limits.hit("google_start_ip", client_ip(request))  # each start keeps a small record in Redis
+    await auth_limits.hit("google_start_ip", auth_limits.source_key(client_ip(request)))  # each start keeps a small record in Redis
     url, binder = await google_oidc.begin()
     response = RedirectResponse(url, status_code=302)
     response.set_cookie(value=binder, max_age=google_oidc.FLOW_TTL_SECONDS, **_binder_cookie_args())
@@ -306,7 +348,7 @@ async def google_callback(
         return finish(_AFTER_FAILURE)
     except signin.SignInRefused as exc:
         logger.info("google sign-in refused: %s", exc.code)
-        return finish(_AFTER_FAILURE)
+        return finish(_AFTER_USE_PASSWORD if exc.code == "not_authoritative" else _AFTER_FAILURE)
 
     out = finish(_AFTER_SIGN_IN)
     old = request.cookies.get(settings.session_cookie_name)

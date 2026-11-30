@@ -10,6 +10,7 @@ describe('parseAuthHash', () => {
   it('reads the Google error codes and ignores anything else', () => {
     expect(parseAuthHash('#/signin?error=google')?.error).toBe('google');
     expect(parseAuthHash('#/signin?error=google_cancelled')?.error).toBe('google_cancelled');
+    expect(parseAuthHash('#/signin?error=google_use_password')?.error).toBe('google_use_password');
     expect(parseAuthHash('#/signin?error=<script>')?.error).toBeNull();
   });
   it('does not claim other routes', () => {

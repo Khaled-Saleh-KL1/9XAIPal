@@ -106,32 +106,46 @@ async def test_a_second_request_for_the_same_mailbox_is_skipped_not_refused(sign
     await attacker.aclose()
 
 
-async def test_plus_tags_and_gmail_dots_count_as_one_mailbox(signin_client, fb):
+async def test_plus_tags_and_gmail_dots_are_each_their_own_address_but_cannot_be_farmed(signin_client, fb):
     assert auth_limits.canonical_mailbox("Vic.Tim+a@googlemail.com") == "victim@gmail.com"
     assert auth_limits.canonical_mailbox("a.b+x@corp.example") == "a.b@corp.example"
     await register(signin_client, "victim@gmail.com")
-    await register(signin_client, "vic.tim+1@gmail.com")
-    await register(signin_client, "victim+2@googlemail.com")
-    assert fb.mails() == ["victim@gmail.com"]
-    assert await user_row("vic.tim+1@gmail.com") is None
+    await clear_cooldown()
+    await register(signin_client, "vic.tim+1@gmail.com")       # the plain address is only a shell: it does not hold the mailbox
+    assert sorted(fb.mails()) == ["vic.tim+1@gmail.com", "victim@gmail.com"]
+    await make_local_user("held@gmail.com", PW)
+    await register(signin_client, "he.ld+1@gmail.com")          # an established account holds the mailbox: nothing is made
+    assert await user_row("he.ld+1@gmail.com") is None
 
 
-async def test_the_global_hourly_mail_budget_is_a_silent_brake(signin_client, fb, monkeypatch):
-    monkeypatch.setattr(auth_limits, "MAIL_BUDGET", (2, 3600))
+async def test_the_global_hourly_mail_ceiling_only_raises_an_alert(signin_client, fb, monkeypatch):
+    monkeypatch.setattr(auth_limits, "MAIL_GLOBAL_ALERT", (2, 3600))
     codes = [(await register(signin_client, f"p{i}@example.com")).status_code for i in range(4)]
-    assert codes == [202] * 4 and len(fb.mails()) == 2
+    assert codes == [202] * 4 and len(fb.mails()) == 4
 
 
-async def test_the_cooldown_is_set_only_by_a_mail_that_went_out(signin_client, fb):
+async def test_the_claim_is_taken_back_by_a_mail_that_did_not_go_out(signin_client, fb, fresh_redis):
     fb.fail_next["signUp"] = "OPERATION_NOT_ALLOWED"
     await register(signin_client)
-    assert await auth_limits.cooling("newbie@example.com") is False
+    assert await fresh_redis.keys("authrl:mail_*") == []
+    assert await auth_limits.claim_mail("newbie@example.com", "10.0.0.1") is True
+    assert await auth_limits.claim_mail("newbie@example.com", "10.0.0.2") is False       # the short claim holds
+    await auth_limits.release_mail("newbie@example.com", "10.0.0.1")
+    assert await auth_limits.claim_mail("newbie@example.com", "10.0.0.2") is True
 
 
-async def test_the_counter_always_has_an_expiry(signin_client, fresh_redis):
-    await auth_limits.hit("login_email", "someone@example.com")
-    [key] = await fresh_redis.keys("authrl:login_email:*")
+async def test_the_counters_always_have_an_expiry(signin_client, fresh_redis):
+    await auth_limits.begin_login_attempt("someone@example.com")
+    [key] = await fresh_redis.keys("authrl:login_fail_email:*")
     assert 0 < await fresh_redis.ttl(key) <= 900
+    await auth_limits.claim_mail("someone@example.com", "10.0.0.1")
+    keys = await fresh_redis.keys("authrl:mail_*")
+    assert keys
+    for k in keys:
+        assert 0 < await fresh_redis.ttl(k) <= 86400
+    await auth_limits.hit("forgot_ip", "10.0.0.1")
+    [key] = await fresh_redis.keys("authrl:forgot_ip:*")
+    assert 0 < await fresh_redis.ttl(key) <= 3600
 
 
 # ── 3 and 12. a pending reset does not keep an old password alive for long ─
@@ -204,26 +218,25 @@ async def test_a_google_only_user_is_refused_like_any_other_unknown_account(sign
 # ── 5 and 8. throttling ──────────────────────────────────────────────────
 
 
-async def test_firebase_throttling_is_a_clear_429_not_a_bad_password(signin_client, fb):
+async def test_firebase_throttling_is_answered_like_a_bad_password(signin_client, fb):
     await proven_new_account(signin_client, fb)
     signin_client.cookies.clear()
     fb.fail_next["signInWithPassword"] = "TOO_MANY_ATTEMPTS_TRY_LATER"
     r = await login(signin_client, "newbie@example.com", PW)
-    assert r.status_code == 429 and "Forgot password" in r.json()["detail"]
+    assert r.status_code == 401 and r.json()["detail"] == "Invalid email or password"
 
 
-async def test_one_account_cannot_be_guessed_at_from_many_addresses(signin_client, fb):
+async def test_one_account_guessed_at_from_many_addresses_is_never_refused_by_a_per_email_429(signin_client, fb):
     await proven_new_account(signin_client, fb)
     codes = []
     for i in range(12):
         r = await signin_client.post("/api/v1/auth/login", json={"email": "newbie@example.com", "password": "nope nope"},
                                      headers={"X-Real-IP": f"10.77.0.{i + 1}"})
         codes.append(r.status_code)
-    assert codes[:10] == [401] * 10 and codes[10:] == [429, 429]
-    # the same cap for an email that has no account: a 429 says nothing about that
-    codes = [(await signin_client.post("/api/v1/auth/login", json={"email": "ghost@example.com", "password": "nope nope"},
-                                       headers={"X-Real-IP": f"10.78.0.{i + 1}"})).status_code for i in range(12)]
-    assert codes[:10] == [401] * 10 and codes[10:] == [429, 429]
+    assert codes == [401] * 12
+    r = await signin_client.post("/api/v1/auth/login", json={"email": "newbie@example.com", "password": PW},
+                                 headers={"X-Real-IP": "10.77.9.9"})
+    assert r.status_code == 200
 
 
 # ── 6 and 11. sessions end by generation ─────────────────────────────────
@@ -366,16 +379,14 @@ async def test_startup_migration_on_the_old_schema_with_real_rows_twice():
         await db.commit()
 
 
-async def test_every_sign_in_429_says_the_same_thing(signin_client, fb):
+async def test_every_sign_in_429_says_the_same_thing(signin_client, fb, monkeypatch):
+    monkeypatch.setattr(auth_limits, "LOGIN_FAIL_IP", (3, 900))
     await proven_new_account(signin_client, fb)
-    signin_client.cookies.clear()
-    fb.fail_next["signInWithPassword"] = "TOO_MANY_ATTEMPTS_TRY_LATER"
-    from_firebase = await login(signin_client, "newbie@example.com", PW)
-    def ghost(i):
-        return signin_client.post("/api/v1/auth/login", json={"email": "ghost@example.com", "password": "nope nope"},
-                                  headers={"X-Real-IP": f"10.88.0.{i}"})
-    for i in range(10):
-        await ghost(i + 1)
-    from_us = await ghost(11)
-    assert from_firebase.status_code == from_us.status_code == 429
-    assert from_firebase.json() == from_us.json() and "retry-after" in from_us.headers
+    for i in range(3):    # one sender fails three times for each account
+        for email in ("newbie@example.com", "ghost@example.com"):
+            await signin_client.post("/api/v1/auth/login", json={"email": email, "password": "nope nope"}, headers={"X-Real-IP": "10.88.0.1"})
+    from_sender = await signin_client.post("/api/v1/auth/login", json={"email": "ghost@example.com", "password": "x"}, headers={"X-Real-IP": "10.88.0.1"})
+    from_account = await signin_client.post("/api/v1/auth/login", json={"email": "newbie@example.com", "password": PW}, headers={"X-Real-IP": "10.88.0.2"})
+    assert from_sender.status_code == 429 and "retry-after" in from_sender.headers
+    assert from_sender.json()["detail"] == signin_service.THROTTLED
+    assert from_account.status_code == 200          # the account itself is never refused: only the sender is

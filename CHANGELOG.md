@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Sign-in hardening round (Firebase/Google, off in production): a Google identity links to an existing account only when Google
+  is authoritative for the address (Gmail, or `hd` equals the domain), otherwise "sign in the way you did before"; no per-email
+  sign-in 429 (past 5 failures the human check fails closed and tries slow down, correct passwords always get in); Firebase
+  throttling answers the generic 401; mail slots are claimed per exact address before sending with silent 3/hour and 10/day caps;
+  mail budgets are per source address and the global figure only alarms. See [auth](docs/02-architecture/auth.md#68-limits-and-turnstile).
 - Sign in and create account are now full pages (`#/signin`, `#/signup`, `#/forgot`) instead of a sheet: Google button when
   offered, email + password with show/hide, "Forgot password?" and the "check your email" state in Firebase mode. With Firebase
   and Google off they offer exactly the old email + password sign-in and sign-up.

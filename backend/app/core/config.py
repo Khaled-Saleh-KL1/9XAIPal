@@ -715,8 +715,17 @@ class Settings(BaseSettings):
         return "on"
 
     @property
-    def firebase_enabled(self) -> bool:
+    def firebase_configured(self) -> bool:
+        """The Firebase switch is on and both values are set (whether or not Firebase mode can run)."""
         return self.firebase_auth_mode == "on" and bool(self.firebase_api_key and self.firebase_project_id)
+
+    @property
+    def firebase_enabled(self) -> bool:
+        """Firebase password sign-in runs only with Turnstile configured as well: the human check is what
+        bounds guessing at one account, since there is deliberately no per-account lock (see
+        docs/02-architecture/auth.md, "Limits"). With the secret missing Firebase mode stays OFF, like Google
+        without a PUBLIC_URL, and a warning is logged once at startup."""
+        return self.firebase_configured and bool(self.turnstile_secret_key)
 
     @property
     def google_configured(self) -> bool:

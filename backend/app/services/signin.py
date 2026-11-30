@@ -118,7 +118,7 @@ async def password_login(
     db: AsyncSession, email: str, password: str, background: Optional[BackgroundTasks] = None
 ) -> Optional[dict]:
     """Return the user for a correct email + password, or None. Raises HTTPException 503
-    when Firebase is needed and cannot be reached and 429 when Firebase throttles the account.
+    when Firebase is needed and cannot be reached. (A Firebase throttle is a plain refusal, never a 429: see _firebase_attempt.)
 
     With Firebase off this is exactly the local Argon2 check. With it on, every REFUSED
     attempt (no such account, a Google-only account, a wrong password, a migrated account)
@@ -204,20 +204,18 @@ async def _password_login(
         return admitted(user)
     if outcome == "outage":
         raise _unavailable()
-    if outcome == "throttled":
-        # Same words and headers as our own sign-in limits, so a 429 never says which kind of account this is.
-        raise HTTPException(status_code=429, detail=THROTTLED, headers={"Retry-After": "300"})
     return None
 
 
 async def _firebase_attempt(db: AsyncSession, user: dict, record: dict, password: str, ctx: dict) -> str:
     """Sign in through Firebase for a user who has one of OUR records. Returns
-    "ok", "bad" (refused), "throttled" or "outage". Every refusal is quiet: the caller
+    "ok", "bad" (refused) or "outage". Every refusal is quiet: the caller
     answers the same 401 as for a wrong password. `ctx["gen"]` is moved forward when this
     call itself ended the user's sessions, so the session about to open survives that."""
     uid, recorded = record["uid"], record["email"]
     if not same_email(user["email"], recorded):
         audit("password_record_email_mismatch", user["id"])
+        await _decoy_attempt()  # a refusal makes one Firebase call like every other refusal (and meets an outage the same way)
         return "bad"
     try:
         session = await firebase.sign_in(recorded, password)
@@ -226,7 +224,10 @@ async def _firebase_attempt(db: AsyncSession, user: dict, record: dict, password
             logger.warning("firebase sign-in unreachable (%s)", exc.code)
             return "outage"
         if exc.code.startswith("TOO_MANY_ATTEMPTS"):
-            return "throttled"
+            # Firebase throttles a REAL account only, so showing it (a distinct 429) would tell an outsider which
+            # emails have a password account. It answers the generic 401 like a wrong password; the 429s that
+            # exist come only from our own limits, which count every email alike.
+            logger.warning("firebase throttled sign-ins for an account (user=%s)", user["id"])
         return "bad"
     try:
         identity = await firebase.verify_id_token(session.id_token)
@@ -360,27 +361,53 @@ async def _try_move(db: AsyncSession, user: dict, password: str) -> None:
 # ── create account / forgot password (background work, generic answers) ──────
 
 
-async def request_password_setup(email: str, display_name: Optional[str], *, create: bool) -> None:
+async def request_password_setup(email: str, display_name: Optional[str], *, create: bool, client_ip: str = "") -> None:
     """Make sure `email` ends up with a mail that lets its owner choose a password.
     Runs after the generic answer has been sent, so what it does can never be seen
     in the response. `create` (the sign-up route) may also make the account.
 
-    A mailbox gets at most one mail per auth_limits.MAIL_COOLDOWN_SECONDS (counting +tags and
-    Gmail dots as one mailbox), and all mails together are capped per hour. Both are silent
-    skips, never an error: somebody who only knows an email must not be able to use up the
-    owner's chance to ask, and the owner already holds a valid mail from the earlier request."""
+    The slot for this EXACT address is claimed atomically before anything else (a +tag or a dotted
+    Gmail address is another account with its own mail, so it never uses this address's slot). What a
+    sender spends is the sender's own: see auth_limits (one mail per address per couple of minutes, a
+    per-(source address, address) hourly and daily cap, the source address's own budget, a high
+    per-address backstop, the source prefix's budget, and for a variant address with no account of its
+    own a per-(source prefix, canonical mailbox) cap and a higher all-senders cap per canonical mailbox; the global count only raises an alert). All are silent skips, never an error: somebody who
+    only knows an email must not be able to use up the owner's chance to ask. When no mail went out (a
+    send failed, there was nothing to send) the claim is released, so the owner can retry at once.
+
+    `create` also refuses to make a NEW address that is a variant of a mailbox already held by an
+    established account (a +tag or a dotted Gmail address of it), answers the same and sends nothing; a
+    shell that nobody set a password for does not count, so nobody can pre-empt the owner's own sign-up.
+    A variant address can be someone's real address, so silence applies ONLY when the mailbox has an established
+    account (this also covers `/forgot` and a repeat `/register` for a never-proven variant shell). Otherwise the exact
+    variant is registered and mailed under the normal per-address limits."""
     normalized = ascii_email(email)
     if normalized is None:
         return
+    variant = normalized != auth_limits.canonical_mailbox(normalized)
+    claimed = False
+    sent = False
+    reserved_account = False
+    created_now = False
+    variant_cap = False
     try:
-        if await auth_limits.cooling(normalized):
-            return
         async with async_session_factory() as db:
             user = await user_repo.get_user_by_email(db, normalized)
-            created_now = False
             if user is None:
                 if not create:
                     return
+                if await signin_repo.established_variant_exists(db, normalized, auth_limits.canonical_mailbox):
+                    return
+                variant_cap = variant      # a variant with no account of its own shares its mailbox's silent caps
+            elif variant and await signin_repo.is_unproven_shell(db, user["id"]):
+                if await signin_repo.established_variant_exists(db, normalized, auth_limits.canonical_mailbox):
+                    return                 # a variant shell whose real mailbox has an established account: nothing is sent
+                variant_cap = True         # a never-proven shell is not an established account: it shares the silent caps too
+            if not await auth_limits.claim_mail(normalized, client_ip, variant_cap=variant_cap):
+                return
+            claimed = True
+            if user is None:
+                reserved_account = await auth_limits.claim_new_account(normalized)
                 try:
                     user = await user_repo.create_user(db, email=normalized, password_hash=None, display_name=display_name)
                     await db.commit()
@@ -391,15 +418,22 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
                     if user is None:
                         return
             established, sent = await _send_setup_mail(db, user)
-            if sent:
-                await auth_limits.start_cooldown(normalized)
             if created_now and not established:
                 # Nothing could be set up (Firebase refused or is down, or the address is held by an account we did
                 # not make): do not leave an empty shell holding the address. Whoever registers next starts clean.
                 await signin_repo.delete_unused_user(db, user["id"])
                 await db.commit()
+                created_now = False   # no account stays: the sign-up count is given back below
     except Exception as exc:  # noqa: BLE001 - background: the answer has gone already
         logger.warning("password setup request failed (%s)", type(exc).__name__)
+    finally:
+        try:
+            if claimed and not sent:
+                await auth_limits.release_mail(normalized, client_ip, variant_cap=variant_cap)
+            if reserved_account and not created_now:
+                await auth_limits.release_new_account(normalized)
+        except Exception as exc:  # noqa: BLE001 - the claims expire by themselves
+            logger.warning("mail claim not released (%s)", type(exc).__name__)
 
 
 async def _send_setup_mail(db: AsyncSession, user: dict) -> tuple[bool, bool]:
@@ -417,14 +451,8 @@ async def _send_setup_mail(db: AsyncSession, user: dict) -> tuple[bool, bool]:
         if record is not None:
             if not same_email(record["email"], user["email"]):
                 return True, False
-            if not await auth_limits.mail_budget_left():
-                logger.warning("password setup mail skipped: hourly mail budget used up")
-                return True, False
             await firebase.send_password_reset(record["email"])
             return True, True
-        if not await auth_limits.mail_budget_left():
-            logger.warning("password setup skipped: hourly mail budget used up")
-            return False, False
         try:
             session = await firebase.sign_up(recorded, _random_password())
         except firebase.FirebaseError as exc:
@@ -471,6 +499,20 @@ async def _send_setup_mail(db: AsyncSession, user: dict) -> tuple[bool, bool]:
 # ── Google ───────────────────────────────────────────────────────────────────
 
 
+_GMAIL_DOMAINS = frozenset({"gmail.com", "googlemail.com"})
+
+
+def google_is_authoritative(identity: GoogleIdentity) -> bool:
+    """Whether Google can vouch that this person controls the mailbox's domain: a Gmail address
+    (Google runs that mail), or a Workspace account whose hosted domain (`hd`) is the address's own
+    domain. Any other verified address (an outside address registered with a Google account, a lapsed or
+    transferred domain) proves nothing about who owns an existing account at that address."""
+    domain = identity.email.rsplit("@", 1)[-1].strip().lower()
+    if not domain:
+        return False
+    return domain in _GMAIL_DOMAINS or (bool(identity.hd) and identity.hd.lower() == domain)
+
+
 async def google_sign_in(db: AsyncSession, identity: GoogleIdentity) -> dict:
     """The user for a verified Google identity, creating or linking as the rules say."""
     if not identity.email_verified:
@@ -505,6 +547,11 @@ async def google_sign_in(db: AsyncSession, identity: GoogleIdentity) -> dict:
                 continue
         if await signin_repo.has_identity(db, existing["id"], "google"):
             raise SignInRefused("other_google_account")
+        if not google_is_authoritative(identity):
+            # Nothing changes: the password path, its records and the sessions stay as they were, so the
+            # real owner keeps working and an outsider with a Google account at this address gets nowhere.
+            audit("google_link_refused_not_authoritative", existing["id"])
+            raise SignInRefused("not_authoritative")
         # Link. The user row is locked first, so a concurrent create-account or forgot-password cannot record
         # a password account for it between the checks below and the commit.
         locked = await signin_repo.lock_user(db, existing["id"])

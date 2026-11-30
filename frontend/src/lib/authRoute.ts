@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
  * sign-in that did not complete.
  */
 export type AuthView = 'signin' | 'signup' | 'forgot';
-export type AuthRouteError = 'google' | 'google_cancelled' | null;
+export type AuthRouteError = 'google' | 'google_cancelled' | 'google_use_password' | null;
 export interface AuthRoute { view: AuthView; error: AuthRouteError }
 
 const AUTH_HASH = /^#\/(signin|signup|forgot)(?:\?(.*))?$/;
@@ -19,7 +19,7 @@ export function parseAuthHash(hash: string): AuthRoute | null {
   const error = new URLSearchParams(match[2] ?? '').get('error');
   return {
     view: match[1] as AuthView,
-    error: error === 'google' || error === 'google_cancelled' ? error : null,
+    error: error === 'google' || error === 'google_cancelled' || error === 'google_use_password' ? error : null,
   };
 }
 

@@ -64,6 +64,9 @@ class GoogleIdentity:
     email: str
     email_verified: bool
     name: str
+    # Google's hosted-domain claim, lower-cased: the Workspace domain that owns the account, or "".
+    # With it, and only with it, Google is authoritative for a non-Gmail address.
+    hd: str = ""
 
 
 def reset_key_cache() -> None:
@@ -214,7 +217,11 @@ async def verify_id_token(id_token: str, nonce: str, *, clock=time.time) -> Goog
     verified = claims.get("email_verified")
     verified = verified is True or verified == "true"
     name = claims.get("name")
-    return GoogleIdentity(sub, email.strip(), verified, name.strip()[:120] if isinstance(name, str) else "")
+    hd = claims.get("hd")
+    return GoogleIdentity(
+        sub, email.strip(), verified, name.strip()[:120] if isinstance(name, str) else "",
+        hd.strip().lower() if isinstance(hd, str) else "",
+    )
 
 
 async def complete(code: str, state: str, binder: Optional[str]) -> GoogleIdentity:
