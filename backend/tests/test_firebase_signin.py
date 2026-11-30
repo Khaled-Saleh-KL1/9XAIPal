@@ -1139,3 +1139,55 @@ async def test_the_canonical_cap_is_per_source_prefix_so_one_sender_cannot_spend
     assert mine == [True, True, False, False]          # one /24 spends its own two
     other = await auth_limits.claim_mail("farm+9@example.com", "203.0.113.5", variant_cap=True)
     assert other is True                               # a different prefix still has its allowance for the same mailbox
+
+
+async def test_an_unproven_variant_shell_counts_against_the_variant_cap_on_forgot_and_repeat_register(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "CANONICAL_HOURLY", (2, 3600))
+    assert (await register(signin_client, "cap+a@example.com")).status_code == 202        # makes the shell, mail 1
+    for call in (forgot, register):                                                         # mail 2, then the cap is spent
+        await clear_cooldown()
+        assert (await call(signin_client, "cap+a@example.com")).status_code == 202
+    await clear_cooldown()
+    answers = [await forgot(signin_client, "cap+a@example.com"), await register(signin_client, "cap+a@example.com")]
+    assert [(r.status_code, r.json()) for r in answers] == [(202, CHECK)] * 2
+    assert fb.mails() == ["cap+a@example.com"] * 2        # silent: no third mail
+
+
+async def test_the_canonical_wide_cap_stops_a_spread_out_sender_but_not_the_plain_or_an_established_address(fresh_redis, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "CANONICAL_HOURLY", (100, 3600))
+    monkeypatch.setattr(auth_limits, "CANONICAL_DAILY", (100, 86400))
+    monkeypatch.setattr(auth_limits, "CANONICAL_ALL_HOURLY", (3, 3600))
+    monkeypatch.setattr(auth_limits, "CANONICAL_ALL_DAILY", (100, 86400))
+    got = [await auth_limits.claim_mail(f"spread+{i}@example.com", f"198.51.{i}.1", variant_cap=True) for i in range(5)]
+    assert got == [True, True, True, False, False]         # every sender in a different prefix, one shared mailbox ceiling
+    assert await auth_limits.claim_mail("spread@example.com", "192.0.2.1") is True          # the plain address is not subject to it
+    assert await auth_limits.claim_mail("spread+acct@example.com", "192.0.2.2") is True     # nor an established variant (no variant_cap)
+
+
+async def test_the_canonical_wide_daily_cap_and_its_defaults(fresh_redis, monkeypatch):
+    from app.core import auth_limits
+    assert auth_limits.CANONICAL_ALL_HOURLY == (15, 3600) and auth_limits.CANONICAL_ALL_DAILY == (40, 86400)
+    monkeypatch.setattr(auth_limits, "CANONICAL_HOURLY", (100, 3600))
+    monkeypatch.setattr(auth_limits, "CANONICAL_DAILY", (100, 86400))
+    monkeypatch.setattr(auth_limits, "CANONICAL_ALL_DAILY", (2, 86400))
+    got = [await auth_limits.claim_mail(f"d+{i}@example.com", f"198.51.{i}.1", variant_cap=True) for i in range(4)]
+    assert got == [True, True, False, False]
+
+
+async def test_a_refused_variant_mail_gives_the_canonical_wide_count_back(fresh_redis, monkeypatch):
+    from app.core import auth_limits
+    from app.core.redis import get_redis
+    assert await auth_limits.claim_mail("r+1@example.com", "198.51.100.1", variant_cap=True) is True
+    await auth_limits.release_mail("r+1@example.com", "198.51.100.1", variant_cap=True)
+    assert await get_redis().keys("authrl:mail_canon_all*") == []
+
+
+async def test_an_established_variant_account_is_never_held_by_either_variant_layer(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "CANONICAL_HOURLY", (0, 3600))
+    monkeypatch.setattr(auth_limits, "CANONICAL_ALL_HOURLY", (0, 3600))
+    await make_local_user("est+me@example.com", PW)
+    await forgot(signin_client, "est+me@example.com")
+    assert fb.mails() == ["est+me@example.com"]

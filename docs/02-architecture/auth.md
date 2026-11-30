@@ -548,7 +548,16 @@ enforces, all silently (the request is answered like any other and does nothing)
 5. per (source prefix, canonical mailbox) (`+tags`, Gmail dots, `googlemail.com` folded) 5 per hour and 15 per day,
    which applies ONLY to a variant address that has no account of its own. It is keyed per source prefix, never on the
    canonical mailbox alone, so one sender cannot use up an allowance that the owner or another sender shares. The exact
-   address of an existing account is exempt from this cap (it has its own per-address caps above).
+   address of an established account is exempt from this cap (it has its own per-address caps above). An unproven
+   variant shell is not established, so `/forgot` and a repeat `/register` for it count here too;
+6. per canonical mailbox across ALL senders, 15 per hour and 40 per day, again only for a variant address that is not
+   itself an established account. Layers 5 and 6 are both silent skips; the plain address and an established account's
+   exact address are never subject to either.
+
+Accepted residual (final ruling, not to be re-opened in this design): a spread-out sender can fill layer 6 and delay
+first-time sign-up for a person whose real address is a not-yet-established variant (a `+tag` or dotted address)
+until the window passes. The plain address and established accounts are unaffected. This is preferred over unbounded
+mail to one mailbox.
 
 All hard limits are keyed by something an attacker cannot share with a victim (the sender's own address or prefix, an
 exact address, or a mailbox's variants). The GLOBAL counts (mails per hour, 3000; new accounts per hour, 600) are

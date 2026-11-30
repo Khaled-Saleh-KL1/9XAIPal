@@ -24,9 +24,10 @@ only a distributed flood reaches it.
     - a high per-address daily backstop that no honest owner reaches;
     - the source address's own hourly mail budget and its source PREFIX budget (IPv4 /24, IPv6 /48, a
       higher ceiling), reserved up front and given back when no mail goes;
-    - per (source prefix, canonical mailbox) (+tags, Gmail dots and googlemail folded) an hourly and daily cap that applies
-      ONLY to a variant address with no account of its own: the exact address of an existing account is
-      exempt, so variants can never use up the owner's allowance.
+    - per (source prefix, canonical mailbox) (+tags, Gmail dots and googlemail folded) an hourly and daily cap, and per
+      canonical mailbox across ALL senders a higher one (15 an hour, 40 a day). Both apply ONLY to a variant address that
+      is not itself an established account (an unproven shell counts): the exact address of an established account and
+      the plain address are exempt, so variants can never use up the owner's allowance.
   The GLOBAL mail count is ALERT-ONLY: over MAIL_GLOBAL_ALERT an error is logged (once per 5 minutes) and
   nothing is refused, because a global fail-closed cap would let one flood stop mail for every owner.
   ``claim_new_account`` / ``release_new_account`` keep the same alert-only count for sign-ups.
@@ -78,6 +79,9 @@ MAIL_PREFIX_BUDGET = (30, 3600)
 # Mail to a VARIANT of a mailbox (a +tag or dotted Gmail address) that has no account of its own, per (source prefix, canonical mailbox).
 CANONICAL_HOURLY = (5, 3600)
 CANONICAL_DAILY = (15, 86400)
+# The same variants counted per canonical mailbox across ALL senders, at a higher ceiling (silent; only non-established variants count).
+CANONICAL_ALL_HOURLY = (15, 3600)
+CANONICAL_ALL_DAILY = (40, 86400)
 # All mails together, and all new accounts together: over these an ERROR is logged, nothing is refused.
 MAIL_GLOBAL_ALERT = (3000, 3600)
 NEW_ACCOUNT_GLOBAL_ALERT = (600, 3600)
@@ -203,6 +207,9 @@ def _mail_counters(address: str, source_ip: str, variant_cap: bool) -> list[tupl
         scope = f"{source_prefix(source_ip) if source_ip and source_ip != 'unknown' else '-'}|{canonical}"
         counters.append((_mail_key("mail_canon_hour", scope), CANONICAL_HOURLY))
         counters.append((_mail_key("mail_canon_day", scope), CANONICAL_DAILY))
+        # across every sender: a spread-out farm cannot send unbounded mail to one mailbox
+        counters.append((_mail_key("mail_canon_all_hour", canonical), CANONICAL_ALL_HOURLY))
+        counters.append((_mail_key("mail_canon_all_day", canonical), CANONICAL_ALL_DAILY))
     return counters
 
 

@@ -371,7 +371,7 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
     sender spends is the sender's own: see auth_limits (one mail per address per couple of minutes, a
     per-(source address, address) hourly and daily cap, the source address's own budget, a high
     per-address backstop, the source prefix's budget, and for a variant address with no account of its
-    own a per-(source prefix, canonical mailbox) cap; the global count only raises an alert). All are silent skips, never an error: somebody who
+    own a per-(source prefix, canonical mailbox) cap and a higher all-senders cap per canonical mailbox; the global count only raises an alert). All are silent skips, never an error: somebody who
     only knows an email must not be able to use up the owner's chance to ask. When no mail went out (a
     send failed, there was nothing to send) the claim is released, so the owner can retry at once.
 
@@ -398,10 +398,11 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
                     return
                 if await signin_repo.established_variant_exists(db, normalized, auth_limits.canonical_mailbox):
                     return
-                variant_cap = variant      # a variant with no account of its own shares its mailbox's silent cap
-            elif variant and await signin_repo.is_unproven_shell(db, user["id"]) \
-                    and await signin_repo.established_variant_exists(db, normalized, auth_limits.canonical_mailbox):
-                return                     # a variant shell whose real mailbox has an established account: nothing is sent
+                variant_cap = variant      # a variant with no account of its own shares its mailbox's silent caps
+            elif variant and await signin_repo.is_unproven_shell(db, user["id"]):
+                if await signin_repo.established_variant_exists(db, normalized, auth_limits.canonical_mailbox):
+                    return                 # a variant shell whose real mailbox has an established account: nothing is sent
+                variant_cap = True         # a never-proven shell is not an established account: it shares the silent caps too
             if not await auth_limits.claim_mail(normalized, client_ip, variant_cap=variant_cap):
                 return
             claimed = True
