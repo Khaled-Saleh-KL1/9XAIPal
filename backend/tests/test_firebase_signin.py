@@ -684,17 +684,24 @@ async def test_the_daily_cap_is_ten_per_sender_and_address(signin_client, fb, mo
     assert len(fb.mails()) == 10
 
 
-async def test_a_third_party_cannot_spend_the_owners_hourly_or_daily_mail_slots(signin_client, fb):
-    """The attacker pays for its own caps: it is stopped at 3 an hour, and the owner (another sender) still gets a mail."""
+async def test_the_hourly_and_daily_mail_caps_count_per_exact_address_across_senders(signin_client, fb):
+    """3 an hour per exact address, whoever asks: the mails go to the address's own mailbox, so the owner holds them."""
     await make_local_user("victim@example.com", PW)
-    for _ in range(8):
-        await clear_cooldown()                          # the attacker waits out the short claim each time
-        r = await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(1))
+    for i in range(8):
+        await clear_cooldown()                          # each sender waits out the short claim
+        r = await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(i))
         assert r.status_code == 202
-    assert fb.mails() == ["victim@example.com"] * 3     # the attacker was held to its own 3
-    await clear_cooldown()
-    owner = await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(2))
-    assert owner.status_code == 202 and fb.mails() == ["victim@example.com"] * 4   # the owner is not locked out
+    assert fb.mails() == ["victim@example.com"] * 3     # eight different senders, still 3 for the address
+
+
+async def test_the_daily_cap_is_ten_per_exact_address_across_senders(signin_client, fb, monkeypatch):
+    from app.core import auth_limits
+    monkeypatch.setattr(auth_limits, "PAIR_HOURLY", (100, 3600))
+    await make_local_user("victim@example.com", PW)
+    for i in range(14):
+        await clear_cooldown()
+        await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(i))
+    assert len(fb.mails()) == 10
 
 
 async def test_the_per_address_daily_backstop_only_stops_a_distributed_flood(signin_client, fb, monkeypatch):
@@ -1191,3 +1198,20 @@ async def test_an_established_variant_account_is_never_held_by_either_variant_la
     await make_local_user("est+me@example.com", PW)
     await forgot(signin_client, "est+me@example.com")
     assert fb.mails() == ["est+me@example.com"]
+
+
+async def test_the_plain_address_is_mailed_when_only_a_variant_of_it_is_established(signin_client, fb):
+    await make_local_user("solo+tag@example.com", PW)           # an established tagged address, nothing at the plain one
+    for plain in ("solo@example.com",):
+        r = await register(signin_client, plain)
+        assert r.status_code == 202 and r.json() == CHECK
+    assert await user_row("solo@example.com") is not None
+    assert fb.mails() == ["solo@example.com"]
+
+
+async def test_a_dotted_gmail_plain_address_is_mailed_when_only_a_dotted_variant_is_established(signin_client, fb):
+    await make_local_user("o.wner@gmail.com", PW)
+    r = await register(signin_client, "owner@gmail.com")
+    assert r.status_code == 202 and r.json() == CHECK
+    assert await user_row("owner@gmail.com") is not None
+    assert fb.mails() == ["owner@gmail.com"]
