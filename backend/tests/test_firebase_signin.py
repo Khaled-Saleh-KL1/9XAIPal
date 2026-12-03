@@ -688,6 +688,7 @@ async def test_the_daily_cap_is_ten_per_sender_and_address_not_shared_between_se
     from app.api import deps
     from app.core import auth_limits
     monkeypatch.setattr(deps, "_AUTH_RATE_LIMIT", 100)                   # the shared 10-a-minute limit must not answer first
+    monkeypatch.setitem(auth_limits.LIMITS, "forgot_ip", (100, 3600))    # nor the 10-an-hour limit on /forgot per sender
     monkeypatch.setattr(auth_limits, "ADDRESS_HOURLY", (100, 3600))      # only the per-pair daily cap may decide here
     monkeypatch.setattr(auth_limits, "MAIL_IP_BUDGET", (100, 3600))
     monkeypatch.setattr(auth_limits, "MAIL_PREFIX_BUDGET", (100, 3600))
