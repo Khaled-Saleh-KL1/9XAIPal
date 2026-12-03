@@ -685,7 +685,9 @@ async def test_the_hourly_cap_is_shared_by_all_senders_for_one_address(signin_cl
 
 
 async def test_the_daily_cap_is_ten_per_sender_and_address_not_shared_between_senders(signin_client, fb, monkeypatch):
+    from app.api import deps
     from app.core import auth_limits
+    monkeypatch.setattr(deps, "_AUTH_RATE_LIMIT", 100)                   # the shared 10-a-minute limit must not answer first
     monkeypatch.setattr(auth_limits, "ADDRESS_HOURLY", (100, 3600))      # only the per-pair daily cap may decide here
     monkeypatch.setattr(auth_limits, "MAIL_IP_BUDGET", (100, 3600))
     monkeypatch.setattr(auth_limits, "MAIL_PREFIX_BUDGET", (100, 3600))
