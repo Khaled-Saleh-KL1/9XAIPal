@@ -369,7 +369,7 @@ async def request_password_setup(email: str, display_name: Optional[str], *, cre
     The slot for this EXACT address is claimed atomically before anything else (a +tag or a dotted
     Gmail address is another account with its own mail, so it never uses this address's slot). See
     auth_limits (one mail per address per couple of minutes, a
-    hourly and daily cap per address, the source address's own budget, a high
+    hourly cap per address across senders and a daily cap per (source address, address) pair, the source address's own budget, a high
     per-address backstop, the source prefix's budget, and for a variant address with no account of its
     own a per-(source prefix, canonical mailbox) cap and a higher all-senders cap per canonical mailbox; the global count only raises an alert). All are silent skips, never an error: somebody who
     only knows an email must not be able to use up the owner's chance to ask. When no mail went out (a

@@ -174,7 +174,8 @@ can keep answering 200 with a queue position for a logged-in-but-not-yet-admitte
 of 423ing on the one endpoint that exists to explain *why* they're locked out.
 
 **Auth-specific rate limiting.** `enforce_auth_rate_limit` (`api/deps.py`) is a separate, stricter
-Redis-backed limiter on `/auth/signup` and `/auth/login` (10 attempts / 60s per client IP; an IPv6 client counts by its /64),
+Redis-backed limiter on `/auth/signup`, `/auth/login`, `/auth/register`, `/auth/forgot`, `/auth/google/start` and
+`/auth/google/callback` (10 attempts / 60s per client IP; an IPv6 client counts by its /64),
 deliberately not the app-wide `RateLimitMiddleware`, which is in-memory and per-process (see
 [roadmap.md](../roadmap.md)) and nowhere near tight enough to blunt credential stuffing, now that
 signup has no invite code to also slow down casual abuse.
@@ -533,17 +534,18 @@ A "source" is the client address with an IPv6 address counted as its whole /64 (
 every sender-keyed bucket (`register`, `forgot`, `google/start`, login failures, the mail budget). An `unknown`
 address (a proxy misconfiguration: everybody shares it) is never counted or refused by the login limits.
 
-**Mail is never rate-limited per email with a 429, and nothing a stranger does uses up the owner's mail.**
-Somebody who only knows an email must not be able to spend what the owner needs to ask for a reset. Before any
+**Mail is never rate-limited per email with a 429, and a stranger cannot leave the owner without a valid mail.**
+Somebody who only knows an email can use that address's hourly allowance (item 2), but every mail goes to the owner's own mailbox, so the owner still holds it. Before any
 work the background task claims a slot for the EXACT lower-cased address with one atomic Redis call. The call
 enforces, all silently (the request is answered like any other and does nothing):
 
 1. one mail per address per 120 s from anybody (`SET NX EX`, so N concurrent requests send one mail). A reset link
    lives about an hour, so an owner who is skipped inside that window already holds a usable mail;
-2. 3 mails per hour and 10 per day per exact address, whoever asks. Every mail goes to that address's own mailbox, so
-   when a stranger uses the slots the owner still holds usable mails (a link lives about an hour); a sender's own
-   spending is limited by its source budgets in item 4;
-3. a backstop of 50 mails per day per address, a safety net above the daily cap in item 2;
+2. 3 mails per hour per exact address across ALL senders, and 10 per day per (source, address) pair. The hourly cap is
+   shared: a link lives about an hour, so a mail sent inside the window is still valid when it resets, and it went to
+   the owner's own mailbox. The daily cap is per pair on purpose: a daily cap shared by every sender would let a
+   stranger send 10 mails in 10 minutes and leave the owner without a valid link for the rest of the day;
+3. a backstop of 50 mails per day per address across all senders, which only a distributed flood reaches;
 4. the source's own budget of 10 mails per hour, and the budget of its source PREFIX (IPv4 /24, IPv6 /48) of 30 per
    hour, both reserved in the same call (not read, then spent) and given back when no mail went out;
 5. per (source prefix, canonical mailbox) (`+tags`, Gmail dots, `googlemail.com` folded) 5 per hour and 15 per day,
@@ -575,7 +577,7 @@ answered with the same 202:
 - a variant address can be someone's real address, so silence applies ONLY when its canonical mailbox already has an
   established account. `/forgot`, and a repeat `/register`, for a never-proven variant shell send nothing in that case.
   When the canonical mailbox has no established account, the exact variant address registers and is mailed under the
-  normal per-address limits (atomic 120 s claim, 3 per hour and 10 per day per sender), including a repeat for an
+  normal per-address limits (atomic 120 s claim, 3 per hour per address and 10 per day per sender and address), including a repeat for an
   unproven shell at that exact address. A variant account with a proven or local password is mailed as before;
 - a registered-but-unfinished shell does not hold a mailbox, so nobody can use one to keep the real owner from signing up.
 
@@ -606,8 +608,10 @@ fail-closed global cap. A reviewer who proposes re-adding either has the answer 
   third party keep the owner out.
 - A large distributed sender can still cause many first-time mails to distinct mailboxes. The global alert and
   Firebase's own project mail quota are the backstop; nothing refuses mail globally.
-- Someone who only knows an address can use up its 3 mails an hour (and 10 a day) by asking from several sources. The
-  mails still go to that address's own mailbox, so the owner holds usable ones; a skipped request is silent.
+- Someone who knows an address can use the 3 per hour allowance of that address; the mails still go to the owner's own
+  mailbox and a link lives about an hour, so the owner holds a valid one. A sustained distributed attack could hold the
+  50 per day backstop full and so delay the owner's mail for the rest of that day; it is bounded by the source and
+  prefix budgets and is visible in the alerts.
 - A never-proven variant shell is mailed again under the normal per-address limits and counts against the variant caps
   (layers 5 and 6 in 6.8 above); it is silent only when its plain mailbox has an established account.
 

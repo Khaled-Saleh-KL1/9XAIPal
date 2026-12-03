@@ -120,10 +120,11 @@ async def enforce_auth_rate_limit(request: Request) -> None:
     key = f"authrl:{ip}"
     r = get_redis()
     count = await r.incr(key)
-    if count == 1:
+    ttl = await r.ttl(key)
+    if count == 1 or ttl < 0:      # also heals a key that lost its expiry (the process died between INCR and EXPIRE)
         await r.expire(key, _AUTH_RATE_WINDOW_SECONDS)
+        ttl = _AUTH_RATE_WINDOW_SECONDS
     if count > _AUTH_RATE_LIMIT:
-        ttl = await r.ttl(key)
         raise HTTPException(
             status_code=429,
             detail="Too many attempts — slow down and retry shortly.",

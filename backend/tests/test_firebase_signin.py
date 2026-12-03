@@ -674,39 +674,36 @@ async def test_the_fourth_request_in_an_hour_is_skipped_silently_with_the_same_a
     assert fb.mails() == ["legacy@example.com"] * 3
 
 
-async def test_the_daily_cap_is_ten_per_sender_and_address(signin_client, fb, monkeypatch):
-    from app.core import auth_limits
-    monkeypatch.setattr(auth_limits, "ADDRESS_HOURLY", (100, 3600))
-    await make_local_user("legacy@example.com", PW)
-    for _ in range(12):
-        await clear_cooldown()
-        await forgot(signin_client, "legacy@example.com")
-    assert len(fb.mails()) == 10
-
-
-async def test_the_hourly_and_daily_mail_caps_count_per_exact_address_across_senders(signin_client, fb):
-    """3 an hour per exact address, whoever asks: the mails go to the address's own mailbox, so the owner holds them."""
+async def test_the_hourly_cap_is_shared_by_all_senders_for_one_address(signin_client, fb):
+    """3 an hour per exact address whoever asks: the mails go to the address's own mailbox, so the owner holds them."""
     await make_local_user("victim@example.com", PW)
-    for i in range(8):
+    for i in range(5):
         await clear_cooldown()                          # each sender waits out the short claim
         r = await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(i))
         assert r.status_code == 202
-    assert fb.mails() == ["victim@example.com"] * 3     # eight different senders, still 3 for the address
+    assert fb.mails() == ["victim@example.com"] * 3     # three different senders reached 3; the fourth and fifth were silenced
 
 
-async def test_the_daily_cap_is_ten_per_exact_address_across_senders(signin_client, fb, monkeypatch):
+async def test_the_daily_cap_is_ten_per_sender_and_address_not_shared_between_senders(signin_client, fb, monkeypatch):
     from app.core import auth_limits
-    monkeypatch.setattr(auth_limits, "ADDRESS_HOURLY", (100, 3600))
+    monkeypatch.setattr(auth_limits, "ADDRESS_HOURLY", (100, 3600))      # only the per-pair daily cap may decide here
+    monkeypatch.setattr(auth_limits, "MAIL_IP_BUDGET", (100, 3600))
+    monkeypatch.setattr(auth_limits, "MAIL_PREFIX_BUDGET", (100, 3600))
     await make_local_user("victim@example.com", PW)
-    for i in range(14):
+    for _ in range(12):
         await clear_cooldown()
-        await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(i))
-    assert len(fb.mails()) == 10
+        r = await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(1))
+        assert r.status_code == 202
+    assert len(fb.mails()) == 10                         # one sender is stopped at 10 a day
+    await clear_cooldown()
+    other = await signin_client.post("/api/v1/auth/forgot", json={"email": "victim@example.com"}, headers=_ip(2))
+    assert other.status_code == 202 and len(fb.mails()) == 11   # a different sender still gets a mail for the same address
 
 
 async def test_the_per_address_daily_backstop_only_stops_a_distributed_flood(signin_client, fb, monkeypatch):
     from app.core import auth_limits
     monkeypatch.setattr(auth_limits, "MAILBOX_DAILY_BACKSTOP", (3, 86400))
+    monkeypatch.setattr(auth_limits, "ADDRESS_HOURLY", (100, 3600))      # only the backstop may stop it
     await make_local_user("victim@example.com", PW)
     for i in range(6):
         await clear_cooldown()
@@ -1202,14 +1199,13 @@ async def test_an_established_variant_account_is_never_held_by_either_variant_la
 
 async def test_the_plain_address_is_mailed_when_only_a_variant_of_it_is_established(signin_client, fb):
     await make_local_user("solo+tag@example.com", PW)           # an established tagged address, nothing at the plain one
-    for plain in ("solo@example.com",):
-        r = await register(signin_client, plain)
-        assert r.status_code == 202 and r.json() == CHECK
+    r = await register(signin_client, "solo@example.com")
+    assert r.status_code == 202 and r.json() == CHECK
     assert await user_row("solo@example.com") is not None
     assert fb.mails() == ["solo@example.com"]
 
 
-async def test_a_dotted_gmail_plain_address_is_mailed_when_only_a_dotted_variant_is_established(signin_client, fb):
+async def test_a_plain_gmail_address_is_mailed_when_only_a_dotted_variant_is_established(signin_client, fb):
     await make_local_user("o.wner@gmail.com", PW)
     r = await register(signin_client, "owner@gmail.com")
     assert r.status_code == 202 and r.json() == CHECK

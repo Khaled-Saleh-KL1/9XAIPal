@@ -88,7 +88,7 @@ now return `[]` instead.
 
 ## 88. Auth rate limiting
 
-**What it does.** Ten login/signup attempts per IP per minute (an IPv6 client counts by its /64); past that, `429` with `Retry-After`.
+**What it does.** Ten attempts per IP per minute on login, signup, register, forgot and both Google routes (an IPv6 client counts by its /64); past that, `429` with `Retry-After`.
 
 **Where.** `api/deps.py::enforce_auth_rate_limit` (Redis key `authrl:<ip>`, `INCR` + `EXPIRE`),
 plus the generic per-process `RateLimitMiddleware` in `core/security.py`.
