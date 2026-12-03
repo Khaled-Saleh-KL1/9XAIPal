@@ -676,7 +676,7 @@ async def test_the_fourth_request_in_an_hour_is_skipped_silently_with_the_same_a
 
 async def test_the_daily_cap_is_ten_per_sender_and_address(signin_client, fb, monkeypatch):
     from app.core import auth_limits
-    monkeypatch.setattr(auth_limits, "PAIR_HOURLY", (100, 3600))
+    monkeypatch.setattr(auth_limits, "ADDRESS_HOURLY", (100, 3600))
     await make_local_user("legacy@example.com", PW)
     for _ in range(12):
         await clear_cooldown()
@@ -696,7 +696,7 @@ async def test_the_hourly_and_daily_mail_caps_count_per_exact_address_across_sen
 
 async def test_the_daily_cap_is_ten_per_exact_address_across_senders(signin_client, fb, monkeypatch):
     from app.core import auth_limits
-    monkeypatch.setattr(auth_limits, "PAIR_HOURLY", (100, 3600))
+    monkeypatch.setattr(auth_limits, "ADDRESS_HOURLY", (100, 3600))
     await make_local_user("victim@example.com", PW)
     for i in range(14):
         await clear_cooldown()

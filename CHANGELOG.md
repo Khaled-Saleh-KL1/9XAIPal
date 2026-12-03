@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sign-in limit gaps closed (Firebase/Google, off in production): the shared 10-per-minute auth limit counts an IPv6 client by its /64
+  like the other per-IP limits; the silent 3-per-hour and 10-per-day mail caps count per exact address across all senders; a plain
+  address is no longer silenced just because a tagged or dotted variant of it is established (only variants are).
+
 - Sign-in hardening round (Firebase/Google, off in production): a Google identity links to an existing account only when Google
   is authoritative for the address (Gmail, or `hd` equals the domain), otherwise "sign in the way you did before"; no per-email
   sign-in 429 (past 5 failures the human check fails closed and tries slow down, correct passwords always get in); Firebase

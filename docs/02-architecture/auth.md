@@ -174,7 +174,7 @@ can keep answering 200 with a queue position for a logged-in-but-not-yet-admitte
 of 423ing on the one endpoint that exists to explain *why* they're locked out.
 
 **Auth-specific rate limiting.** `enforce_auth_rate_limit` (`api/deps.py`) is a separate, stricter
-Redis-backed limiter on `/auth/signup` and `/auth/login` (10 attempts / 60s per client IP),
+Redis-backed limiter on `/auth/signup` and `/auth/login` (10 attempts / 60s per client IP; an IPv6 client counts by its /64),
 deliberately not the app-wide `RateLimitMiddleware`, which is in-memory and per-process (see
 [roadmap.md](../roadmap.md)) and nowhere near tight enough to blunt credential stuffing, now that
 signup has no invite code to also slow down casual abuse.
@@ -540,9 +540,10 @@ enforces, all silently (the request is answered like any other and does nothing)
 
 1. one mail per address per 120 s from anybody (`SET NX EX`, so N concurrent requests send one mail). A reset link
    lives about an hour, so an owner who is skipped inside that window already holds a usable mail;
-2. 3 mails per hour and 10 per day per (source, address) pair: what a sender spends is the sender's own, so a third
-   party cannot use up the owner's slots, and the owner's own source address has fresh ones;
-3. a backstop of 50 mails per day per address, which only a distributed flood reaches;
+2. 3 mails per hour and 10 per day per exact address, whoever asks. Every mail goes to that address's own mailbox, so
+   when a stranger uses the slots the owner still holds usable mails (a link lives about an hour); a sender's own
+   spending is limited by its source budgets in item 4;
+3. a backstop of 50 mails per day per address, a safety net above the daily cap in item 2;
 4. the source's own budget of 10 mails per hour, and the budget of its source PREFIX (IPv4 /24, IPv6 /48) of 30 per
    hour, both reserved in the same call (not read, then spent) and given back when no mail went out;
 5. per (source prefix, canonical mailbox) (`+tags`, Gmail dots, `googlemail.com` folded) 5 per hour and 15 per day,
@@ -605,8 +606,10 @@ fail-closed global cap. A reviewer who proposes re-adding either has the answer 
   third party keep the owner out.
 - A large distributed sender can still cause many first-time mails to distinct mailboxes. The global alert and
   Firebase's own project mail quota are the backstop; nothing refuses mail globally.
-- A variant shell that was never proven gets no second mail, so the owner of such an address uses the plain address or
-  Google (6.8 above).
+- Someone who only knows an address can use up its 3 mails an hour (and 10 a day) by asking from several sources. The
+  mails still go to that address's own mailbox, so the owner holds usable ones; a skipped request is silent.
+- A never-proven variant shell is mailed again under the normal per-address limits and counts against the variant caps
+  (layers 5 and 6 in 6.8 above); it is silent only when its plain mailbox has an established account.
 
 **Refused sign-ins look alike.** In Firebase mode every refused password sign-in (no account, Google-only account,
 wrong password, migrated account) makes exactly one Firebase call (a decoy address when there is no record), takes

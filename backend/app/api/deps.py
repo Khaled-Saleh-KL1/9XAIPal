@@ -113,9 +113,10 @@ _AUTH_RATE_WINDOW_SECONDS = 60
 
 
 async def enforce_auth_rate_limit(request: Request) -> None:
+    from app.core.auth_limits import source_key
     from app.core.redis import get_redis
 
-    ip = client_ip(request)
+    ip = source_key(client_ip(request))
     key = f"authrl:{ip}"
     r = get_redis()
     count = await r.incr(key)
