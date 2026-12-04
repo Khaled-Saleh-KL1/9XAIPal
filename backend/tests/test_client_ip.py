@@ -91,3 +91,52 @@ async def test_auth_limiter_is_per_real_client(monkeypatch):
     with pytest.raises(Exception) as exc:
         await deps.enforce_auth_rate_limit(_req("172.18.0.1", x_real_ip="198.51.100.1"))
     assert exc.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_auth_limiter_counts_an_ipv6_client_by_its_64_prefix(monkeypatch):
+    counts = {}
+
+    class FakeRedis:
+        async def incr(self, key):
+            counts[key] = counts.get(key, 0) + 1
+            return counts[key]
+
+        async def expire(self, key, s):
+            pass
+
+        async def ttl(self, key):
+            return 30
+
+    import app.core.redis as redis_mod
+
+    monkeypatch.setattr(redis_mod, "get_redis", lambda: FakeRedis())
+    for i in range(deps._AUTH_RATE_LIMIT):
+        # a different address inside the same /64 each time still shares one bucket
+        await deps.enforce_auth_rate_limit(_req("172.18.0.1", x_real_ip=f"2001:db8:1:2::{i + 1}"))
+    with pytest.raises(Exception) as exc:
+        await deps.enforce_auth_rate_limit(_req("172.18.0.1", x_real_ip="2001:db8:1:2:aaaa::9"))
+    assert exc.value.status_code == 429
+    # another /64 is unaffected
+    await deps.enforce_auth_rate_limit(_req("172.18.0.1", x_real_ip="2001:db8:1:3::1"))
+
+
+@pytest.mark.asyncio
+async def test_auth_limiter_gives_a_key_that_lost_its_expiry_a_new_one(monkeypatch):
+    expiries = {}
+
+    class FakeRedis:
+        async def incr(self, key):
+            return 7   # the key already exists and is over nothing yet, but nobody ever set its expiry
+
+        async def expire(self, key, s):
+            expiries[key] = s
+
+        async def ttl(self, key):
+            return expiries.get(key, -1)
+
+    import app.core.redis as redis_mod
+
+    monkeypatch.setattr(redis_mod, "get_redis", lambda: FakeRedis())
+    await deps.enforce_auth_rate_limit(_req("203.0.113.9"))
+    assert list(expiries.values()) == [deps._AUTH_RATE_WINDOW_SECONDS]

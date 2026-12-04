@@ -20,7 +20,9 @@ only a distributed flood reaches it.
   HARD (silent) limit is keyed by something an attacker cannot share with a victim:
     - one mail per exact address per MAIL_COOLDOWN_SECONDS (a mail stays valid far longer, so the owner
       who is skipped inside that window already holds a usable one);
-    - 3 per hour and 10 per day per (source address, exact address) pair;
+    - 3 per hour per exact address across ALL senders (a link lives about an hour, so a mail sent inside the
+      window is still valid when it resets and the owner, who reads that mailbox, holds it), and 10 per day per
+      (source address, exact address) pair, so a stranger cannot leave the owner without a valid mail for the day;
     - a high per-address daily backstop that no honest owner reaches;
     - the source address's own hourly mail budget and its source PREFIX budget (IPv4 /24, IPv6 /48, a
       higher ceiling), reserved up front and given back when no mail goes;
@@ -66,10 +68,9 @@ LOGIN_FAIL_IP = (60, 900)
 LOGIN_SLOW_STEP = 0.5
 LOGIN_SLOW_MAX_STEPS = 5
 
-# Mail to one EXACT address: one per MAIL_COOLDOWN_SECONDS from anybody; per (source address, address) pair 3 per
-# hour and 10 per day; and a backstop per address that only a distributed flood reaches.
+# Mail to one EXACT address: one per MAIL_COOLDOWN_SECONDS from anybody; 3 per hour from anybody; 10 per day per (source address, address) pair; and a backstop per address that only a distributed flood reaches.
 MAIL_COOLDOWN_SECONDS = 120
-PAIR_HOURLY = (3, 3600)
+ADDRESS_HOURLY = (3, 3600)
 PAIR_DAILY = (10, 86400)
 MAILBOX_DAILY_BACKSTOP = (50, 86400)
 # Mails per source address (an IPv6 /64 counts as one) and hour, reserved before the send and given back if none goes.
@@ -194,7 +195,7 @@ def _mail_counters(address: str, source_ip: str, variant_cap: bool) -> list[tupl
     visitor would share it) is not counted on the prefix."""
     source = source_key(source_ip) or "-"
     counters = [
-        (_mail_key("mail_pair_hour", f"{source}|{address}"), PAIR_HOURLY),
+        (_mail_key("mail_addr_hour", address), ADDRESS_HOURLY),
         (_mail_key("mail_pair_day", f"{source}|{address}"), PAIR_DAILY),
         (_mail_key("mail_addr_day", address), MAILBOX_DAILY_BACKSTOP),
         (_mail_key("mail_ip", source), MAIL_IP_BUDGET),

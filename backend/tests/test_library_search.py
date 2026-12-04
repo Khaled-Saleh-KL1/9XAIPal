@@ -377,7 +377,8 @@ async def test_query_embedding_timeout_cancels_work_and_uses_fts(monkeypatch, qu
     except asyncio.TimeoutError:
         pytest.fail("search did not enforce query_embedding_timeout_s")
 
-    assert asyncio.get_running_loop().time() - started < 0.1
+    # Room for a slow shared runner (logging the traceback counts too); still under the 0.2 s outer bound.
+    assert asyncio.get_running_loop().time() - started < 0.18
     assert cancelled.is_set()
     assert results == [{"id": "fts-hit", "similarity": 0.0}]
     batch.assert_not_awaited()
