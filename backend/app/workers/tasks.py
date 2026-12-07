@@ -16,7 +16,7 @@ from io import BytesIO
 from uuid import UUID, uuid4
 
 import redis as redis_sync
-from celery.exceptions import MaxRetriesExceededError, Retry
+from celery.exceptions import Ignore, MaxRetriesExceededError, Retry
 from sqlalchemy import text
 
 from app.core.celery_app import celery_app
@@ -508,6 +508,8 @@ def process_article_ingestion(
             )
             _queue_search_vector_if_embedding_skipped(session, doc_uuid)
             _queue_article_thumbnail(doc_uuid)
+    except Ignore:
+        raise  # self.replace() handed a PDF link to the PDF pipeline
     except Exception as exc:
         logger.exception(f"[celery] process_article_ingestion failed document={document_id}: {exc}")
         raise

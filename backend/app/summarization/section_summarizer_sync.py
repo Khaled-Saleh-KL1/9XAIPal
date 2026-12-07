@@ -542,6 +542,7 @@ def generate_and_store_section_summaries_sync(
     logger.info(f"[summarizer] Grouped into {len(sections)} major sections (H1/H2)")
 
     summaries_created = 0
+    failures: list[str] = []
 
     for sec in sections:
         if arabic_source and _is_arabic_table_of_contents_heading(
@@ -576,11 +577,11 @@ def generate_and_store_section_summaries_sync(
             content = (result.get("content") or "").strip()
         except Exception as e:
             logger.exception(f"[summarizer] LLM call failed for section {sec['section_id']}: {e}")
-            # Store a placeholder so we don't keep retrying forever on bad sections
-            content = f"[Summarization failed for this section: {e}]"
+            failures.append(str(e))
+            continue  # error text must never be stored as the section's summary
 
         content = _localize_leading_summary_labels(content, section_text)
-        if not content or content.startswith("[Summarization failed"):
+        if not content:
             plain = content
         else:
             # Create a plain version by stripping markdown roughly
@@ -637,51 +638,75 @@ def generate_and_store_section_summaries_sync(
             ov_content = (ov_result.get("content") or "").strip()
         except Exception as e:
             logger.exception(f"[summarizer] Paper overview LLM call failed: {e}")
-            ov_content = f"[Paper-level overview generation failed: {e}]"
+            failures.append(str(e))
+            ov_content = ""
 
         ov_content = _localize_leading_summary_labels(ov_content, overview_text)
         ov_plain = re.sub(r"#{1,6}\s+", "", ov_content)
         ov_plain = re.sub(r"\n{3,}", "\n\n", ov_plain).strip()
 
         # Store the paper overview as level 0 with a stable section_id
+        if ov_content:
+            session.execute(
+                text("""
+                    INSERT INTO section_summaries (
+                        document_id, section_id, level, heading_path,
+                        sequence_start, sequence_end,
+                        summary_markdown, summary_plain,
+                        source_chunk_ids,
+                        model, prompt_hash
+                    )
+                    VALUES (
+                        :document_id, 'paper_overview', 0, ARRAY[]::TEXT[],
+                        NULL, NULL,
+                        :summary_markdown, :summary_plain,
+                        ARRAY[]::UUID[],
+                        :model, :prompt_hash
+                    )
+                    ON CONFLICT (document_id, section_id, model) DO UPDATE SET
+                        summary_markdown = EXCLUDED.summary_markdown,
+                        summary_plain = EXCLUDED.summary_plain,
+                        prompt_hash = EXCLUDED.prompt_hash,
+                        created_at = NOW()
+                """),
+                {
+                    "document_id": str(document_id),
+                    "summary_markdown": ov_content,
+                    "summary_plain": ov_plain,
+                    "model": model,
+                    "prompt_hash": prompt_hash,
+                },
+            )
+            session.commit()
+            summaries_created += 1
+            logger.info(f"[summarizer] Stored paper-level executive overview for {document_id}")
+
+    if failures:
+        # Mark this run incomplete so the idempotency check regenerates it next time.
         session.execute(
             text("""
-                INSERT INTO section_summaries (
-                    document_id, section_id, level, heading_path,
-                    sequence_start, sequence_end,
-                    summary_markdown, summary_plain,
-                    source_chunk_ids,
-                    model, prompt_hash
-                )
-                VALUES (
-                    :document_id, 'paper_overview', 0, ARRAY[]::TEXT[],
-                    NULL, NULL,
-                    :summary_markdown, :summary_plain,
-                    ARRAY[]::UUID[],
-                    :model, :prompt_hash
-                )
-                ON CONFLICT (document_id, section_id, model) DO UPDATE SET
-                    summary_markdown = EXCLUDED.summary_markdown,
-                    summary_plain = EXCLUDED.summary_plain,
-                    prompt_hash = EXCLUDED.prompt_hash,
-                    created_at = NOW()
+                UPDATE section_summaries SET prompt_hash = :partial
+                WHERE document_id = :doc_id AND model = :model AND prompt_hash = :ph
             """),
-            {
-                "document_id": str(document_id),
-                "summary_markdown": ov_content,
-                "summary_plain": ov_plain,
-                "model": model,
-                "prompt_hash": prompt_hash,
-            },
+            {"doc_id": str(document_id), "model": model, "ph": prompt_hash,
+             "partial": f"{prompt_hash}:partial"},
         )
         session.commit()
-        summaries_created += 1
-        logger.info(f"[summarizer] Stored paper-level executive overview for {document_id}")
+        tracing.mark_failed(f"{len(failures)} summary call(s) failed: {failures[0]}")
+    elif summaries_created:
+        # The readers take every model's rows, so an older model's set would
+        # show up beside this one. Dropped only once the new set is complete.
+        session.execute(
+            text("DELETE FROM section_summaries WHERE document_id = :doc_id AND model <> :model"),
+            {"doc_id": str(document_id), "model": model},
+        )
+        session.commit()
 
     logger.info(f"[summarizer] Finished. Created {summaries_created} summaries for document {document_id}")
     return {
         "created": summaries_created,
         "sections": len(sections),
+        "failed": len(failures),
         "model": model,
         "prompt_hash": prompt_hash,
     }

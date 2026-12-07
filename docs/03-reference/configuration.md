@@ -117,10 +117,10 @@ See [routing](../05-features/16-arabic-document-routing.md) and
 | `MODELGATEWAY_API_KEY` | empty | Optional gateway credential; configured gateway attempts precede direct Gemini keys. |
 | `MODELGATEWAY_BASE_URL` | `https://www.modelgateway.co` | Gateway endpoint. |
 | `GEMINI_API_KEYS` | empty | Comma-separated direct Gemini keys. Current enabled-OCR startup requires these and probes printed Flash access. |
-| `ARABIC_GATEWAY_PRINTED_MODEL` | `gemini-3.8-flash` | Configured printed gateway model identifier. |
-| `ARABIC_GATEWAY_HANDWRITTEN_MODEL` | `gemini-3.1-pro` | Configured handwritten gateway model identifier. |
-| `ARABIC_GEMINI_PRINTED_MODEL` | `gemini-3.7-flash` | Direct printed OCR model identifier. |
-| `ARABIC_GEMINI_HANDWRITTEN_MODEL` | `gemini-3.1-pro-preview` | Direct handwritten OCR model identifier. |
+| `ARABIC_GATEWAY_PRINTED_MODEL` | `gemini-4-hydrogen` | Configured printed gateway model identifier. |
+| `ARABIC_GATEWAY_HANDWRITTEN_MODEL` | `gemini-4-hydrogen` | Configured handwritten gateway model identifier. |
+| `ARABIC_GEMINI_PRINTED_MODEL` | `gemini-4-hydrogen` | Direct printed OCR model identifier. |
+| `ARABIC_GEMINI_HANDWRITTEN_MODEL` | `gemini-4-hydrogen` | Direct handwritten OCR model identifier. Free-tier keys have no Pro quota. |
 | `ARABIC_GEMINI_PRINTED_THINKING_LEVEL` | `low` | Direct printed request thinking level; also used by the startup probe. |
 | `ARABIC_GEMINI_SEND_THINKING_CONFIG` | `true` | Send the client thinking configuration where supported. |
 | `ARABIC_GEMINI_SEND_MEDIA_RESOLUTION` | `true` | Send the client media-resolution configuration where supported. |
@@ -129,7 +129,8 @@ See [routing](../05-features/16-arabic-document-routing.md) and
 | `ARABIC_GEMINI_GATEWAY_BATCH_PAGES` | `1` | Pages per gateway request. |
 | `ARABIC_GEMINI_GATEWAY_MAX_WAIT_SECONDS` | `120` | Gateway wait budget. |
 | `ARABIC_GEMMA_FALLBACK_MODEL` | `gemma4:31b-cloud` | Recoverable OCR fallback model. |
-| `ARABIC_GEMMA_BASE_URL` | `https://ollama.com` | Fallback endpoint. |
+| `ARABIC_GEMMA_BASE_URL` | `https://ollama.com` | Fallback endpoint. Production Compose: `https://routerhub.si/v1` with model `gemma-4-26b`. |
+| `ARABIC_GEMMA_API_STYLE` | `ollama` | `ollama` (native `/api/chat`) or `openai` (`/chat/completions`; production Compose). With `openai`, Ollama keys are never used and Compose sends `LLM_API_KEY`. |
 | `ARABIC_GEMMA_API_KEYS` | empty | Fallback keys; `OLLAMA_API_KEY` is an accepted alias and the Compose source. |
 | `ARABIC_OCR_DPI` | `200` | Rendered page resolution. |
 | `ARABIC_GEMINI_MEDIA_RESOLUTION` | `HIGH` | OCR media-resolution value. |

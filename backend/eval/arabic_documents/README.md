@@ -132,7 +132,7 @@ Live mode is opt-in. API keys must be supplied only through ignored
 `backend/.env` or the process environment; do not put keys in a manifest,
 command-line argument, report, or source file. Preflight reports contain only
 key indices, safe status categories, model name, token counts, and latency.
-If no key returns a valid `gemini-3.7-flash` response, the runner stops before
+If no key returns a valid `gemini-4-hydrogen` response, the runner stops before
 corpus OCR. The handwritten Gemini Pro model is not probed or called.
 
 The default run location is this ignored `runs/` directory. Use `--run-dir`

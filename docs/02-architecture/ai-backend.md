@@ -265,6 +265,9 @@ operation with no confirmation prompt**. It happens on the next start.
   ultimately succeeds. If the probe is stale (says reachable, Ollama actually isn't) the real call
   fails within its own connect timeout and falls through to the next configured provider on that
   SAME request — no 30-second window where requests are simply lost.
+- **Production pins `custom`** (RouterHub, `gemma-4-26b`; `docker-compose.prod.yml`). With any pinned
+  hosted provider, `resolver.exclusive_model()` makes `/models` list that one model, a remembered or
+  stored choice of another model means the default, and the scheduled availability probe is skipped.
 - **`custom` reuses the Ollama namespace.** `LLM_PROVIDER=custom` + `LLM_BASE_URL` speaks
   OpenAI-compatible HTTP but reads `CHAT_MODEL`, not `OPENAI_CHAT_MODEL`. Reasonable once you know
   it; surprising until then. ⚠ `custom` is also always a single target: `LLM_PROVIDER=custom`

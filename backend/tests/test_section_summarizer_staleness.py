@@ -169,3 +169,29 @@ def test_incomplete_or_foreign_summary_sources_force_regeneration(
         {"document_id": document_id, "model": model},
     ).scalar_one()
     assert refreshed_source_ids == current_chunk_ids
+
+
+def test_failed_calls_store_no_error_text_and_are_retried(db_session_sync, monkeypatch):
+    document_id = _insert_document(db_session_sync)
+    _insert_chunks(db_session_sync, document_id, "Introduction", "A body about the method.")
+
+    def broke(messages, **_kwargs):
+        raise RuntimeError("402 add usage credits")
+
+    monkeypatch.setattr(summarizer, "chat_sync", broke)
+    first = summarizer.generate_and_store_section_summaries_sync(
+        db_session_sync, document_id, model="retry-test-model"
+    )
+    count = text("SELECT COUNT(*) FROM section_summaries WHERE document_id = :id")
+
+    assert first["failed"] == 1
+    assert db_session_sync.execute(count, {"id": document_id}).scalar_one() == 0
+
+    monkeypatch.setattr(summarizer, "chat_sync", lambda messages, **_k: {"content": "Fine."})
+    second = summarizer.generate_and_store_section_summaries_sync(
+        db_session_sync, document_id, model="retry-test-model"
+    )
+
+    assert second.get("skipped") is not True
+    assert second["failed"] == 0
+    assert db_session_sync.execute(count, {"id": document_id}).scalar_one() == 2

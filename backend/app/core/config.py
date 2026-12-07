@@ -88,19 +88,23 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("GEMINI_API_KEYS", "gemini_api_keys_raw"),
     )
-    arabic_gemini_printed_model: str = "gemini-3.7-flash"
+    arabic_gemini_printed_model: str = "gemini-4-hydrogen"
     arabic_gemini_printed_thinking_level: Literal["low"] = "low"
-    arabic_gateway_printed_model: str = "gemini-3.8-flash"
-    arabic_gateway_handwritten_model: str = "gemini-3.1-pro"
+    arabic_gateway_printed_model: str = "gemini-4-hydrogen"
+    arabic_gateway_handwritten_model: str = "gemini-4-hydrogen"
     arabic_gemini_timeout_seconds: float = Field(default=120.0, gt=0)
     arabic_gemini_retry_after_max_seconds: float = Field(default=10.0, ge=0, le=60)
-    arabic_gemini_handwritten_model: str = "gemini-3.1-pro-preview"
+    # Not a Pro model: free-tier Gemini keys have no Pro quota.
+    arabic_gemini_handwritten_model: str = "gemini-4-hydrogen"
     arabic_gemini_send_thinking_config: bool = True
     arabic_gemini_send_media_resolution: bool = True
     arabic_gemini_gateway_batch_pages: int = Field(default=1, ge=1)
     arabic_gemini_gateway_max_wait_seconds: float = Field(default=120.0, ge=0)
     arabic_gemma_fallback_model: str = "gemma4:31b-cloud"
     arabic_gemma_base_url: str = "https://ollama.com"
+    # How to talk to that endpoint: Ollama's native /api/chat, or any
+    # OpenAI-compatible /chat/completions (set the base URL to its /v1 root).
+    arabic_gemma_api_style: Literal["ollama", "openai"] = "ollama"
     arabic_gemma_api_keys_raw: str = Field(
         default="",
         validation_alias=AliasChoices(

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- AI chat, vision and summaries run on RouterHub (`gemma-4-26b`, the only model offered; new required `LLM_API_KEY`).
+  Ollama Cloud ended free API use and the NVIDIA backup model had been retired.
+- Arabic OCR is un-paused and uses `gemini-4-hydrogen` for every Gemini route; its Gemma fallback can speak an OpenAI-compatible API
+  (`ARABIC_GEMMA_API_STYLE`).
+- A failed summary or figure description is no longer stored as the error message itself; the run is retried next time
+  and its trace block is marked failed.
+- A pasted PDF link is no longer logged and traced as a failed task; trace errors now name their cause.
+- Trace viewer memory ceiling raised to 1G (`PHOENIX_MEM_LIMIT`).
+
 - Sign-in limit gaps closed (Firebase/Google, off in production): the shared 10-per-minute auth limit counts an IPv6 client by its /64
   like the other per-IP limits; the silent 3-per-hour mail cap counts per exact address across all senders (the 10-per-day cap stays per sender and address); a plain
   address is no longer silenced just because a tagged or dotted variant of it is established (only variants are).
