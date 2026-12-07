@@ -231,11 +231,14 @@ def _finish(otel_span: Any, status: str, exc: Optional[BaseException] = None) ->
     try:
         from opentelemetry.trace import Status, StatusCode
 
+        if status == "ok" and getattr(getattr(otel_span, "status", None), "status_code", None) is StatusCode.ERROR:
+            otel_span.set_attribute("status", "error")  # mark_failed() already said why
+            return
         otel_span.set_attribute("status", status)
         if exc is not None and status == "error":
             otel_span.set_attribute("error.type", type(exc).__name__)
             otel_span.set_attribute("error.message", _cap(str(exc), 2000))
-            otel_span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+            otel_span.set_status(Status(StatusCode.ERROR, f"{type(exc).__name__}: {exc}"[:300]))
         elif status == "ok":
             otel_span.set_status(Status(StatusCode.OK))
     except Exception as err:  # noqa: BLE001
@@ -245,7 +248,26 @@ def _finish(otel_span: Any, status: str, exc: Optional[BaseException] = None) ->
 def _status_for(exc: BaseException) -> str:
     import asyncio
 
-    return "cancelled" if isinstance(exc, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt)) else "error"
+    if isinstance(exc, (GeneratorExit, asyncio.CancelledError, KeyboardInterrupt)):
+        return "cancelled"
+    # Celery's Task.replace() ends the old task by raising Ignore: not a failure.
+    if type(exc).__name__ == "Ignore" and type(exc).__module__ == "celery.exceptions":
+        return "handoff"
+    return "error"
+
+
+def mark_failed(message: str) -> None:
+    """Flag the current block as failed without raising, for failures the caller absorbs."""
+    try:
+        current = _current()
+        if current is None:
+            return
+        from opentelemetry.trace import Status, StatusCode
+
+        _set_on(current, {"error.message": _cap(message, 2000)})
+        current.set_status(Status(StatusCode.ERROR, message[:300]))
+    except Exception as exc:  # noqa: BLE001
+        _warn("mark_failed failed", exc)
 
 
 @contextmanager

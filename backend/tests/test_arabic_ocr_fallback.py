@@ -507,11 +507,11 @@ def test_gateway_provider_is_recorded_on_each_page_and_in_summary(tmp_path):
     ]
     assert content[0]["ocr_provider"] == "modelgateway_gemini"
     assert raw_pages[0]["provider"] == "modelgateway_gemini"
-    assert raw_pages[0]["model"] == "gemini-3.8-flash"
-    assert request_log == [{"api_key": "gateway", "model": "gemini-3.8-flash"}]
+    assert raw_pages[0]["model"] == "gemini-4-hydrogen"
+    assert request_log == [{"api_key": "gateway", "model": "gemini-4-hydrogen"}]
 
 
-def test_handwritten_route_uses_gateway_then_google_pro_then_gemma(tmp_path):
+def test_handwritten_route_uses_gateway_then_google_then_gemma(tmp_path):
     from app.extraction.gemini_ocr_client import GeminiOcrClient
 
     pdf = _make_pdf(tmp_path / "handwritten.pdf", 1)
@@ -551,8 +551,8 @@ def test_handwritten_route_uses_gateway_then_google_pro_then_gemma(tmp_path):
     )
 
     assert [request["model"] for request in request_log] == [
-        "gemini-3.1-pro",
-        "gemini-3.1-pro-preview",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
     ]
     assert [request["api_key"] for request in request_log] == ["gateway", "google"]
     assert result.pages[0].provider == "gemma4_arabic_fallback"
@@ -1188,3 +1188,71 @@ def test_gemma_page_output_cap_is_its_own_setting(fake_http):
     from app.core.config import Settings
 
     assert Settings().arabic_gemma_max_output_tokens == 8192
+
+
+class FakeChatCompletionsClient(FakeHttpClient):
+    def post(self, url, *, json, headers, timeout):
+        self.requests.append({"url": url, "json": json, "headers": headers, "timeout": timeout})
+        status, content = self.outcomes.popleft()
+        response = httpx.Response(
+            status_code=status,
+            json={
+                "choices": [{"message": {"content": content}}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 9},
+            },
+            request=httpx.Request("POST", url),
+        )
+        response.raise_for_status()
+        return response
+
+
+def make_openai_fallback(keys: str, fake_http: FakeHttp, monkeypatch):
+    settings = Settings(
+        arabic_gemma_api_keys_raw=keys,
+        arabic_gemma_base_url="https://gateway.example/v1",
+        arabic_gemma_api_style="openai",
+        arabic_gemma_fallback_model="gemma-4-26b",
+        arabic_ocr_max_output_tokens=1234,
+    )
+    monkeypatch.setattr(settings, "ollama_api_key", "ollama-secret")
+    return GemmaArabicFallback(settings=settings, http_client_factory=fake_http.client_factory)
+
+
+def test_openai_style_fallback_sends_a_chat_completion(monkeypatch):
+    fake_http = FakeHttp()
+    fake_http.clients["gw"] = FakeChatCompletionsClient([(200, page_section(3, "نص"))])
+
+    result = make_openai_fallback("gw", fake_http, monkeypatch).generate_page(page(3))
+
+    request = fake_http.clients["gw"].requests[0]
+    assert request["url"] == "https://gateway.example/v1/chat/completions"
+    assert request["headers"] == {"Authorization": "Bearer gw"}
+    assert request["json"]["max_tokens"] == 1234
+    image = request["json"]["messages"][0]["content"][1]["image_url"]["url"]
+    assert image == "data:image/png;base64," + base64.b64encode(b"png-bytes").decode()
+    assert result.text == page_section(3, "نص")
+    assert (result.usage.prompt_tokens, result.usage.output_tokens) == (7, 9)
+
+
+def test_openai_style_never_sends_ollama_keys_to_another_vendor(monkeypatch):
+    fake_http = FakeHttp()
+    fake_http.clients[None] = FakeChatCompletionsClient([(402, ""), (402, "")])
+
+    with pytest.raises(GemmaKeysExhausted):
+        make_openai_fallback("", fake_http, monkeypatch).generate_page(page(1))
+
+    assert fake_http.keys_called == [None]
+
+
+def test_heavy_scan_is_reencoded_under_the_request_limit(monkeypatch):
+    import os
+
+    from app.extraction import arabic_fallback
+
+    noisy = fitz.Pixmap(fitz.csRGB, 600, 600, os.urandom(600 * 600 * 3), False).tobytes("png")
+    monkeypatch.setattr(arabic_fallback, "_MAX_IMAGE_BYTES", 200_000)
+
+    mime, data = arabic_fallback._fit_image(noisy)
+
+    assert mime == "image/jpeg"
+    assert len(data) <= 200_000

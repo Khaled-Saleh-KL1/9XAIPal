@@ -202,6 +202,19 @@ def _explicit_llm_provider() -> Optional[str]:
     return None if p in ("", "auto") else p
 
 
+def exclusive_model() -> Optional[str]:
+    """The only model readers may ask when LLM_PROVIDER pins one hosted endpoint.
+
+    None under "auto" or "ollama", where the picker offers every model. A pin
+    means one backend with no fallback, so offering Ollama tags or another
+    provider's pinned model beside it would offer models that cannot answer.
+    """
+    provider = _explicit_llm_provider()
+    if provider is None or provider == "ollama":
+        return None
+    return getattr(settings, f"{provider}_chat_model", "") or settings.chat_model
+
+
 def _ollama_target(api_key: str = "", key_index: int = 0) -> LLMTarget:
     return LLMTarget(
         provider="ollama",

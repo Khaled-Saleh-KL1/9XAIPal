@@ -78,7 +78,8 @@ async def list_chat_models() -> dict:
 
     models: list[dict] = []
     provider_by_name: dict[str, str] = {}
-    if await resolver.ollama_reachable():
+    only = resolver.exclusive_model()
+    if not only and await resolver.ollama_reachable():
         try:
             async with httpx.AsyncClient(timeout=6.0) as client:
                 resp = await client.get(
@@ -100,7 +101,7 @@ async def list_chat_models() -> dict:
             logger.exception("catalog: could not read Ollama tags (non-fatal)")
 
     if not models and default:
-        # No Ollama — the active cloud provider's model is the only option.
+        # No Ollama, or one pinned endpoint — its model is the only option.
         models.append({"name": default, "is_cloud": True, "size_bytes": 0})
         provider_by_name[default] = default_provider or "ollama"
 
@@ -109,7 +110,7 @@ async def list_chat_models() -> dict:
     # of whether Ollama is reachable — picking it bypasses the cascade
     # entirely, so it doesn't need to "win" the cascade to show up here.
     for pinned_model, provider in resolver.MODEL_PROVIDER_PINS.items():
-        if resolver.cloud_api_key(provider):
+        if not only and resolver.cloud_api_key(provider):
             row = next((m for m in models if m["name"] == pinned_model), None)
             if row is None:
                 row = {"name": pinned_model, "is_cloud": True, "size_bytes": 0}
@@ -145,11 +146,16 @@ def resolve_requested_model(requested: Optional[str]) -> Optional[str]:
     """Normalize a client-supplied model name.
 
     Returns None for blank input, meaning "use the configured default". No
-    allowlist check happens here: the model is validated by the provider on
-    use, and a stale name surfaces as a clear ModelUnavailable error rather
-    than a silent fallback to a different model than the reader chose.
+    allowlist check happens under "auto": the model is validated by the
+    provider on use, and a stale name surfaces as a clear ModelUnavailable
+    error rather than a silent fallback to a different model than the reader
+    chose. With one pinned endpoint (resolver.exclusive_model) any other name
+    — a browser's remembered choice, an old note's model — means the default.
     """
     if not requested:
         return None
     name = requested.strip()
+    only = resolver.exclusive_model()
+    if only and name != only:
+        return None
     return name or None

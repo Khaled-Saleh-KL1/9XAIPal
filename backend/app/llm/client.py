@@ -498,6 +498,7 @@ async def stream_chat(
 _NOTICE_MODEL_NAMES = {
     "glm-5.3-flash": "GLM 5.3 Flash",
     "gemma4:31b": "Gemma 4 31B",
+    "gemma-4-26b": "Gemma 4 26B",
     "meta/muse-glimmer-30b": "Muse Glimmer 30B",
 }
 

@@ -309,7 +309,7 @@ async def create_note_stream(
     if parent:
         scope = parent.get("scope") or "anchor"
         margin_side = parent.get("margin_side") or "right"
-        requested_model = parent.get("requested_model")
+        requested_model = resolve_requested_model(parent.get("requested_model"))
     else:
         requested_model = resolve_requested_model(payload.model)
         if scope == "document":

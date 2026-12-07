@@ -115,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     print(
                         "No configured Gemini API key produced a valid one-page "
-                        "gemini-3.7-flash response; no corpus OCR was run.",
+                        "gemini-4-hydrogen response; no corpus OCR was run.",
                         file=sys.stderr,
                     )
                     return 2

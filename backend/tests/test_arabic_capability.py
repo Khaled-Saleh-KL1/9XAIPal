@@ -50,7 +50,7 @@ def test_probe_checks_each_key_on_printed_flash_only():
         {"key_index": 1, "success": True, "status": "available"},
     ]
     assert len(seen) == 2
-    assert all(model == "gemini-3.7-flash" for _, model, _, _ in seen)
+    assert all(model == "gemini-4-hydrogen" for _, model, _, _ in seen)
     assert all(config.thinking_config.thinking_level == types.ThinkingLevel.LOW for *_, config in seen)
     assert all("gemini-3.1-pro-preview" not in repr(call) for call in seen)
 

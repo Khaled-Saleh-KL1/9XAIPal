@@ -110,6 +110,8 @@ def daily_failure_summary(self):
 
 async def _model_availability_probe_targets() -> list[tuple[str, str]]:
     """Build the catalog's provider/model pairs from Ollama tags and pins."""
+    if resolver.exclusive_model():
+        return []  # one pinned endpoint: real requests record its availability
     provider_by_name: dict[str, str] = {}
     try:
         async with httpx.AsyncClient(timeout=_MODEL_TAGS_TIMEOUT_SECONDS) as client:

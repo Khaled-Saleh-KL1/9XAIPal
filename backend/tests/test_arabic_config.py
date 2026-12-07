@@ -29,9 +29,9 @@ def test_arabic_features_can_be_disabled_explicitly():
     assert cfg.arabic_handwritten_ocr_enabled is False
     assert cfg.arabic_classifier_batch_pages == 2
     assert cfg.arabic_router_timeout_seconds == 600.0
-    assert cfg.arabic_gemini_printed_model == "gemini-3.7-flash"
+    assert cfg.arabic_gemini_printed_model == "gemini-4-hydrogen"
     assert cfg.arabic_gemini_printed_thinking_level == "low"
-    assert cfg.arabic_gemini_handwritten_model == "gemini-3.1-pro-preview"
+    assert cfg.arabic_gemini_handwritten_model == "gemini-4-hydrogen"
 
 
 def test_arabic_ocr_and_handwriting_are_enabled_by_default():
@@ -40,8 +40,8 @@ def test_arabic_ocr_and_handwriting_are_enabled_by_default():
     assert cfg.arabic_handwritten_ocr_enabled is True
     assert cfg.modelgateway_api_key == ""
     assert cfg.modelgateway_base_url == "https://www.modelgateway.co"
-    assert cfg.arabic_gateway_printed_model == "gemini-3.8-flash"
-    assert cfg.arabic_gateway_handwritten_model == "gemini-3.1-pro"
+    assert cfg.arabic_gateway_printed_model == "gemini-4-hydrogen"
+    assert cfg.arabic_gateway_handwritten_model == "gemini-4-hydrogen"
     assert cfg.arabic_gemini_send_thinking_config is True
     assert cfg.arabic_gemini_send_media_resolution is True
     assert cfg.arabic_gemini_gateway_batch_pages == 1
@@ -67,8 +67,8 @@ def test_compose_and_example_defaults_enable_arabic_handwriting():
         for variable, default in (
             ("MODELGATEWAY_API_KEY", ""),
             ("MODELGATEWAY_BASE_URL", "https://www.modelgateway.co"),
-            ("ARABIC_GATEWAY_PRINTED_MODEL", "gemini-3.8-flash"),
-            ("ARABIC_GATEWAY_HANDWRITTEN_MODEL", "gemini-3.1-pro"),
+            ("ARABIC_GATEWAY_PRINTED_MODEL", "gemini-4-hydrogen"),
+            ("ARABIC_GATEWAY_HANDWRITTEN_MODEL", "gemini-4-hydrogen"),
             ("ARABIC_GEMINI_SEND_THINKING_CONFIG", "true"),
             ("ARABIC_GEMINI_SEND_MEDIA_RESOLUTION", "true"),
             ("ARABIC_GEMINI_GATEWAY_BATCH_PAGES", "1"),

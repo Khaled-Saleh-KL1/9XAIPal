@@ -3,6 +3,7 @@ import type { ModelCatalog, ModelInfo } from '../api';
 const MODEL_LABELS: Record<string, string> = {
   'meta/muse-glimmer-30b': 'Muse Glimmer 30B (NVIDIA)',
   'gemma4:31b': 'Gemma 4 31B',
+  'gemma-4-26b': 'Gemma 4 26B',
   'gpt-oss:120b': 'GPT OSS 120B',
   'gpt-oss:20b': 'GPT OSS 20B',
   'nemotron-3-super': 'Nemotron 3 Super',

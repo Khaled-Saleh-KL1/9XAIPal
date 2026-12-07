@@ -230,6 +230,7 @@ def generate_figure_descriptions_sync(
 
     # ── Phase 3: persist, back on THIS thread ────────────────────────────────
     created = 0
+    failures: list[str] = []
     for job, content, err in results:
         fig = job["fig"]
         chunk_id = fig["chunk_id"]
@@ -237,7 +238,8 @@ def generate_figure_descriptions_sync(
 
         if err is not None:
             logger.error(f"[figure-describer] VLM call failed for figure {chunk_id}: {err}")
-            content = f"[Description generation failed: {err}]"
+            failures.append(str(err))
+            continue  # error text would be embedded into figure search
 
         content = content or ""
         plain = content[:2000]  # keep reasonable plain version
@@ -283,5 +285,18 @@ def generate_figure_descriptions_sync(
             logger.exception(f"[figure-describer] Failed to store description for {chunk_id}: {e}")
             session.rollback()
 
+    if failures:
+        # Mark this run incomplete so the idempotency check regenerates it next time.
+        session.execute(
+            text("""
+                UPDATE figure_descriptions SET prompt_hash = :partial
+                WHERE document_id = :doc_id AND model = :model AND prompt_hash = :ph
+            """),
+            {"doc_id": str(document_id), "model": model, "ph": prompt_hash,
+             "partial": f"{prompt_hash}:partial"},
+        )
+        session.commit()
+        tracing.mark_failed(f"{len(failures)} figure description(s) failed: {failures[0]}")
+
     logger.info(f"[figure-describer] Finished. Created {created} figure descriptions for {document_id}")
-    return {"created": created, "model": model}
+    return {"created": created, "failed": len(failures), "model": model}

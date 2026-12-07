@@ -317,7 +317,7 @@ def test_gateway_client_factory_uses_configured_base_url(monkeypatch):
     assert captured["api_key"] == "gateway-secret"
     assert captured["http_options"].base_url == "https://gateway.example"
     assert result.provider == "modelgateway_gemini"
-    assert result.model == "gemini-3.8-flash"
+    assert result.model == "gemini-4-hydrogen"
 
 
 def test_gateway_sends_one_page_without_optional_generation_options():
@@ -331,10 +331,10 @@ def test_gateway_sends_one_page_without_optional_generation_options():
     result = client.generate_batch([page(1), page(2)], validator=complete_validator)
 
     assert result.provider == "modelgateway_gemini"
-    assert result.model == "gemini-3.8-flash"
+    assert result.model == "gemini-4-hydrogen"
     assert [request["model"] for request in gateway.models.requests] == [
-        "gemini-3.8-flash",
-        "gemini-3.8-flash",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
     ]
     assert [
         len([part for part in request["contents"] if part.inline_data])
@@ -501,8 +501,8 @@ def test_handwritten_gateway_and_google_use_their_respective_pro_models():
     ).generate_batch([page(1)], validator=complete_validator)
 
     assert result.provider == "modelgateway_gemini"
-    assert gateway.models.last_model == "gemini-3.1-pro"
-    assert result.model == "gemini-3.1-pro"
+    assert gateway.models.last_model == "gemini-4-hydrogen"
+    assert result.model == "gemini-4-hydrogen"
 
 
 def test_timeout_uses_timeout_failure_kind_and_bounded_exponential_retry(fake_clients):

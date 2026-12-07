@@ -381,3 +381,32 @@ def test_carry_context_propagates_exceptions_unchanged(spans):
             future = pool.submit(tracing.carry_context(blow_up), 1)
             with pytest.raises(Boom, match="nope"):
                 future.result()
+
+
+def test_celery_task_replacement_is_not_recorded_as_a_failure(spans):
+    from celery.exceptions import Ignore
+
+    with pytest.raises(Ignore):
+        with tracing.span("handoff"):
+            raise Ignore("Replaced by new task")
+
+    s = _by_name(spans, "handoff")
+    assert s.status.status_code.name == "UNSET"
+    assert s.attributes["status"] == "handoff"
+
+
+def test_absorbed_failures_can_still_mark_the_block(spans):
+    with tracing.span("partial"):
+        tracing.mark_failed("2 calls failed: out of credit")
+
+    s = _by_name(spans, "partial")
+    assert s.status.status_code.name == "ERROR"
+    assert "out of credit" in s.status.description
+
+
+def test_error_status_names_the_cause(spans):
+    with pytest.raises(ValueError):
+        with tracing.span("cause"):
+            raise ValueError("402 add usage credits")
+
+    assert "402 add usage credits" in _by_name(spans, "cause").status.description

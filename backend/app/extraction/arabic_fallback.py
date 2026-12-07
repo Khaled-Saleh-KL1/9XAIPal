@@ -1,4 +1,8 @@
-"""Printed-Arabic OCR fallback through Ollama Cloud's native API."""
+"""Printed-Arabic OCR fallback through Gemma.
+
+Speaks either Ollama's native API or any OpenAI-compatible chat endpoint
+(ARABIC_GEMMA_API_STYLE).
+"""
 
 from __future__ import annotations
 
@@ -7,6 +11,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
+import fitz
 import httpx
 
 from app.core import tracing
@@ -27,6 +32,23 @@ logger = get_logger(__name__)
 _PROVIDER = "gemma4_arabic_fallback"
 _MAX_OUTPUT_ATTEMPTS_PER_KEY = 2
 _TIMEOUT = httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0)
+# Hosted OpenAI-compatible gateways cap the request body (RouterHub answers 413
+# at about 11 MB encoded), so a heavy colour scan is re-encoded before sending.
+_MAX_IMAGE_BYTES = 5_000_000
+
+
+def _fit_image(png: bytes) -> tuple[str, bytes]:
+    """The page as (mime type, bytes) within the request limit."""
+    if len(png) <= _MAX_IMAGE_BYTES:
+        return "image/png", png
+    pixmap = fitz.Pixmap(png)
+    if pixmap.alpha:
+        pixmap = fitz.Pixmap(pixmap, 0)
+    data = pixmap.tobytes("jpeg", jpg_quality=85)
+    while len(data) > _MAX_IMAGE_BYTES:
+        pixmap.shrink(1)
+        data = pixmap.tobytes("jpeg", jpg_quality=85)
+    return "image/jpeg", data
 
 
 class HandwrittenFallbackForbidden(RuntimeError):
@@ -106,12 +128,16 @@ class GemmaArabicFallback:
                 "A positive absolute page number and rendered PNG are required."
             )
 
-        configured_keys = (
-            self.settings.arabic_gemma_api_keys or self.settings.ollama_api_keys
+        openai_style = self.settings.arabic_gemma_api_style == "openai"
+        # Ollama keys are never sent to another vendor's endpoint.
+        configured_keys = self.settings.arabic_gemma_api_keys or (
+            [] if openai_style else self.settings.ollama_api_keys
         )
         key_slots: list[str | None] = configured_keys or [None]
-        url = f"{self.settings.arabic_gemma_base_url.rstrip('/')}/api/chat"
-        image_base64 = base64.b64encode(page.png).decode("ascii")
+        path = "chat/completions" if openai_style else "api/chat"
+        url = f"{self.settings.arabic_gemma_base_url.rstrip('/')}/{path}"
+        mime, image = _fit_image(page.png) if openai_style else ("image/png", page.png)
+        image_base64 = base64.b64encode(image).decode("ascii")
         usages: list[OcrUsage] = []
         last_output_error: GemmaOutputInvalid | None = None
         final_kind = "provider_unavailable"
@@ -127,7 +153,7 @@ class GemmaArabicFallback:
                     client = self.http_client_factory(api_key)
                     response = client.post(
                         url,
-                        json=self._payload(page, image_base64),
+                        json=self._payload(page, image_base64, mime),
                         headers=self._headers(api_key),
                         timeout=_TIMEOUT,
                     )
@@ -144,7 +170,7 @@ class GemmaArabicFallback:
                     )
                     if final_kind == "invalid_request":
                         raise GemmaRequestInvalid(
-                            f"Ollama rejected the Gemma OCR request (HTTP {status})."
+                            f"The provider rejected the Gemma OCR request (HTTP {status})."
                         ) from None
                     break
                 except (httpx.TransportError, TimeoutError, ConnectionError):
@@ -166,7 +192,7 @@ class GemmaArabicFallback:
                         self._elapsed_ms(started),
                     )
                     raise GemmaRequestInvalid(
-                        "The configured Ollama OCR request could not be issued."
+                        "The configured Gemma OCR request could not be issued."
                     ) from None
                 else:
                     _close(client)
@@ -178,10 +204,12 @@ class GemmaArabicFallback:
                 if not isinstance(payload, dict):
                     final_kind = "invalid_output"
                     last_output_error = GemmaOutputInvalid(
-                        "Ollama returned a non-JSON OCR response."
+                        "The provider returned a non-JSON OCR response."
                     )
                     usage = OcrUsage()
                 else:
+                    if openai_style:
+                        payload = self._from_openai(payload)
                     usage = _usage_from_payload(payload)
                     usages.append(usage)
                     text = self._response_text(payload)
@@ -195,7 +223,7 @@ class GemmaArabicFallback:
                         duration = self._elapsed_ms(batch_started)
                         totals = _sum_usage(usages)
                         logger.info(
-                            "Ollama Arabic OCR succeeded key_index=%s model=%s "
+                            "Gemma Arabic OCR succeeded key_index=%s model=%s "
                             "pages=%d latency_ms=%d prompt_tokens=%d output_tokens=%d "
                             "thought_tokens=%d total_tokens=%d",
                             key_index if api_key is not None else "none",
@@ -218,7 +246,7 @@ class GemmaArabicFallback:
                         )
                     final_kind = "invalid_output"
                     last_output_error = GemmaOutputInvalid(
-                        "Ollama returned an incomplete, empty, or repeated page."
+                        "The provider returned an incomplete, empty, or repeated page."
                     )
 
                 self._log_failure(
@@ -242,7 +270,9 @@ class GemmaArabicFallback:
             raise exhausted from last_output_error
         raise exhausted
 
-    def _payload(self, page: RenderedPage, image_base64: str) -> dict[str, Any]:
+    def _payload(
+        self, page: RenderedPage, image_base64: str, mime: str = "image/png"
+    ) -> dict[str, Any]:
         prompt = (
             "Transcribe the document body on this confidently printed Arabic page verbatim. "
             "Omit running headers, running footers, and bare page numbers. Keep footnotes. "
@@ -260,19 +290,41 @@ class GemmaArabicFallback:
             f"exactly as <!-- PAGE:{page.page_number} -->, followed by its Markdown, "
             f"then <!-- END_PAGE:{page.page_number} -->."
         )
+        max_tokens = min(
+            self.settings.arabic_ocr_max_output_tokens,
+            self.settings.arabic_gemma_max_output_tokens,
+        )
+        if self.settings.arabic_gemma_api_style == "openai":
+            image_url = {"url": f"data:{mime};base64,{image_base64}"}
+            return {
+                "model": self.settings.arabic_gemma_fallback_model,
+                "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": image_url},
+                ]}],
+                "stream": False,
+                "temperature": 0,
+                "max_tokens": max_tokens,
+            }
         return {
             "model": self.settings.arabic_gemma_fallback_model,
             "messages": [
                 {"role": "user", "content": prompt, "images": [image_base64]}
             ],
             "stream": False,
-            "options": {
-                "temperature": 0,
-                "num_predict": min(
-                    self.settings.arabic_ocr_max_output_tokens,
-                    self.settings.arabic_gemma_max_output_tokens,
-                ),
-            },
+            "options": {"temperature": 0, "num_predict": max_tokens},
+        }
+
+    @staticmethod
+    def _from_openai(payload: dict[str, Any]) -> dict[str, Any]:
+        """A chat-completions reply in the shape the Ollama path reads."""
+        choices = payload.get("choices")
+        first = choices[0] if isinstance(choices, list) and choices else {}
+        usage = payload.get("usage") or {}
+        return {
+            "message": first.get("message") if isinstance(first, dict) else None,
+            "prompt_eval_count": usage.get("prompt_tokens"),
+            "eval_count": usage.get("completion_tokens"),
         }
 
     @staticmethod
@@ -289,7 +341,7 @@ class GemmaArabicFallback:
 
     @staticmethod
     def _status_failure_kind(status: int) -> str:
-        if status in (401, 403):
+        if status in (401, 402, 403):  # 402: the account is out of credit
             return "authentication"
         if status == 429:
             return "rate_limited"
@@ -313,7 +365,7 @@ class GemmaArabicFallback:
         usage: OcrUsage = OcrUsage(),
     ) -> None:
         logger.warning(
-            "Ollama Arabic OCR failed key_index=%s model=%s pages=%d "
+            "Gemma Arabic OCR failed key_index=%s model=%s pages=%d "
             "failure_kind=%s latency_ms=%d prompt_tokens=%d output_tokens=%d "
             "thought_tokens=%d total_tokens=%d",
             key_index if key_index is not None else "none",

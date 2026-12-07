@@ -26,6 +26,8 @@ _sync_redis: redis.Redis | None = None
 
 def unavailable_reason(provider: str, status_code: int | None) -> str | None:
     if status_code == 402:
+        if provider == "custom":
+            return "the AI account is out of credit"
         return (
             "needs a paid Ollama plan"
             if provider == "ollama"
