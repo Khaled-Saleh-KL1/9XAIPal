@@ -415,18 +415,20 @@ def test_google_generation_options_can_be_disabled(fake_clients):
 
 def test_gateway_plain_403_is_authentication_and_skips_gateway_on_later_batches():
     gateway = FakeClient([api_error(403, message="API key not valid")])
-    google = FakeClient([response(PAGE_1), response(PAGE_1)])
+    google = FakeClient([api_error(429), api_error(429)])
     client = make_client(
         "google-secret",
         {"gateway-secret": gateway, "google-secret": google},
         gateway_key="gateway-secret",
     )
 
-    first = client.generate_batch([page(1)], validator=complete_validator)
-    second = client.generate_batch([page(1)], validator=complete_validator)
+    errors_seen = []
+    for _ in range(2):
+        with pytest.raises(GeminiKeysExhausted) as caught:
+            client.generate_batch([page(1)], validator=complete_validator)
+        errors_seen.append(caught.value)
 
-    assert first.provider == second.provider == "gemini_arabic_flash"
-    assert first.attempt_metadata[0]["failure_kind"] == "authentication"
+    assert errors_seen[0].attempt_metadata[-1]["failure_kind"] == "authentication"
     assert gateway.models.calls == 1
     assert google.models.calls == 2
 
@@ -449,7 +451,7 @@ def test_gateway_honors_retry_after_beyond_google_retry_limit():
 
 
 def test_gateway_retry_after_is_bounded_by_provider_wait_budget(fake_clients):
-    fake_clients["secret-key-1"] = FakeClient([response(PAGE_1)])
+    fake_clients["secret-key-1"] = FakeClient([api_error(429)])
     gateway = FakeClient([api_error(503, retry_after=2.1)])
     sleeps = []
     client = make_client(
@@ -460,15 +462,15 @@ def test_gateway_retry_after_is_bounded_by_provider_wait_budget(fake_clients):
         arabic_gemini_gateway_max_wait_seconds=2,
     )
 
-    result = client.generate_batch([page(1)], validator=complete_validator)
+    with pytest.raises(GeminiKeysExhausted):
+        client.generate_batch([page(1)], validator=complete_validator)
 
-    assert result.provider == "gemini_arabic_flash"
     assert gateway.models.calls == 1
     assert sleeps == []
 
 
 def test_gateway_exponential_backoff_stops_at_total_wait_budget(fake_clients):
-    fake_clients["secret-key-1"] = FakeClient([response(PAGE_1)])
+    fake_clients["secret-key-1"] = FakeClient([api_error(429)])
     gateway = FakeClient([
         api_error(503, message="Upstream provider unavailable"),
         api_error(503, message="Upstream provider unavailable"),
@@ -484,18 +486,64 @@ def test_gateway_exponential_backoff_stops_at_total_wait_budget(fake_clients):
         arabic_gemini_gateway_max_wait_seconds=0.5,
     )
 
-    result = client.generate_batch([page(1)], validator=complete_validator)
+    with pytest.raises(GeminiKeysExhausted):
+        client.generate_batch([page(1)], validator=complete_validator)
 
-    assert result.provider == "gemini_arabic_flash"
     assert gateway.models.calls == 2
     assert sleeps == [0.375]
 
 
-def test_handwritten_gateway_and_google_use_their_respective_pro_models():
+def test_time_spent_on_google_does_not_use_up_the_gateway_retries(monkeypatch):
+    from app.extraction import gemini_ocr_client
+
+    now = [1000.0]
+    monkeypatch.setattr(gemini_ocr_client.time, "monotonic", lambda: now[0])
+
+    class SlowGoogle(FakeModels):
+        def generate_content(self, **kwargs):
+            now[0] += 90
+            return super().generate_content(**kwargs)
+
+    google = FakeClient([])
+    google.models = SlowGoogle([api_error(429)])
+    gateway = FakeClient([api_error(503, message="busy"), response(PAGE_1)])
+    client = make_client(
+        "google-secret",
+        {"gateway-secret": gateway, "google-secret": google},
+        gateway_key="gateway-secret",
+        arabic_gemini_gateway_max_wait_seconds=30,
+    )
+
+    result = client.generate_batch([page(1)], validator=complete_validator)
+
+    assert result.provider == "modelgateway_gemini"
+    assert gateway.models.calls == 2
+
+
+@pytest.mark.parametrize(
+    "writing_style,google_label",
+    [("printed", "gemini_arabic_flash"), ("handwritten", "gemini_arabic_pro")],
+)
+def test_google_is_asked_first_and_the_gateway_is_left_alone(writing_style, google_label):
+    gateway = FakeClient([])
+    google = FakeClient([response(PAGE_1)])
+    result = make_client(
+        "google-secret",
+        {"gateway-secret": gateway, "google-secret": google},
+        gateway_key="gateway-secret",
+        writing_style=writing_style,
+    ).generate_batch([page(1)], validator=complete_validator)
+
+    assert result.provider == google_label
+    assert google.models.calls == 1
+    assert gateway.models.calls == 0
+
+
+def test_handwritten_gateway_backup_uses_its_own_model():
     gateway = FakeClient([response(PAGE_1)])
     result = make_client(
         "google-secret",
-        {"gateway-secret": gateway, "google-secret": FakeClient([response(PAGE_1)])},
+        {"gateway-secret": gateway, "google-secret": FakeClient([api_error(429)])},
         gateway_key="gateway-secret",
         writing_style="handwritten",
     ).generate_batch([page(1)], validator=complete_validator)
@@ -687,64 +735,125 @@ def test_gateway_seller_failures_are_retried_not_fatal(code, message):
     assert gateway.models.calls == 2
 
 
-def test_gateway_that_keeps_failing_falls_back_to_google_keys():
-    gateway = FakeClient([api_error(400, message="Invalid argument")] * 40)
-    google = FakeClient([response(PAGE_1)])
+def test_google_that_fails_falls_back_to_the_gateway():
+    google = FakeClient([api_error(429)])
+    gateway = FakeClient([response(PAGE_1)])
     client = make_client(
         "google-secret",
         {"gateway-secret": gateway, "google-secret": google},
         gateway_key="gateway-secret",
-        sleep=lambda _s: None,
-        arabic_gemini_gateway_max_wait_seconds=1,
     )
 
     result = client.generate_batch([page(1)], validator=complete_validator)
 
-    assert result.provider != "modelgateway_gemini"
-    assert google.models.calls == 1
+    assert result.provider == "modelgateway_gemini"
+    assert [item["provider"] for item in result.attempt_metadata] == [
+        "gemini_arabic_flash",
+        "modelgateway_gemini",
+    ]
 
 
-def test_gateway_is_skipped_for_the_rest_of_a_document_after_two_failed_batches():
-    # Live (2026-09-30): with every seller failing, each page waited through the
-    # gateway's full retry budget before Google answered — 16 pages took 10.7
-    # minutes. Two exhausted batches in a row now send the rest of the document
-    # straight to the Google keys.
-    gateway = FakeClient([api_error(503, message="Upstream provider unavailable")] * 200)
-    google = FakeClient([response(PAGE_1)] * 4)
+def test_gateway_is_asked_first_after_google_fails_two_batches():
+    google = FakeClient([api_error(429)] * 2)
+    gateway = FakeClient([response(PAGE_1)] * 4)
     client = make_client(
         "google-secret",
         {"gateway-secret": gateway, "google-secret": google},
         gateway_key="gateway-secret",
-        sleep=lambda _s: None,
-        arabic_gemini_gateway_max_wait_seconds=1,
     )
 
-    client.generate_batch([page(1)], validator=complete_validator)
-    client.generate_batch([page(1)], validator=complete_validator)
-    calls_after_two = gateway.models.calls
-    third = client.generate_batch([page(1)], validator=complete_validator)
-    fourth = client.generate_batch([page(1)], validator=complete_validator)
+    results = [
+        client.generate_batch([page(1)], validator=complete_validator)
+        for _ in range(4)
+    ]
 
-    assert calls_after_two > 0
-    assert gateway.models.calls == calls_after_two
-    assert third.provider == fourth.provider != "modelgateway_gemini"
-    assert google.models.calls == 4
+    assert {item.provider for item in results} == {"modelgateway_gemini"}
+    assert google.models.calls == 2
+    assert gateway.models.calls == 4
 
 
-def test_one_failed_gateway_batch_does_not_skip_it():
-    # A 1 s wait budget allows 3 gateway attempts per batch (0.25 s, 0.5 s, …).
-    gateway = FakeClient([api_error(503, message="Upstream provider unavailable")] * 3 + [response(PAGE_1)])
-    google = FakeClient([response(PAGE_1)])
+def test_one_failed_google_batch_keeps_google_first():
+    google = FakeClient([api_error(429), response(PAGE_1)])
+    gateway = FakeClient([response(PAGE_1)])
     client = make_client(
         "google-secret",
         {"gateway-secret": gateway, "google-secret": google},
         gateway_key="gateway-secret",
-        sleep=lambda _s: None,
-        arabic_gemini_gateway_max_wait_seconds=1,
     )
 
     first = client.generate_batch([page(1)], validator=complete_validator)
     second = client.generate_batch([page(1)], validator=complete_validator)
 
-    assert first.provider != "modelgateway_gemini"
-    assert second.provider == "modelgateway_gemini"
+    assert first.provider == "modelgateway_gemini"
+    assert second.provider == "gemini_arabic_flash"
+    assert gateway.models.calls == 1
+
+
+def test_google_goes_first_again_once_it_answers():
+    # Google fails twice, so the gateway is asked first; when the gateway then
+    # fails, Google answers and takes the first place back.
+    google = FakeClient([api_error(429), api_error(429)] + [response(PAGE_1)] * 3)
+    gateway = FakeClient(
+        [response(PAGE_1)] * 2 + [api_error(403, message="Upstream provider unavailable")]
+    )
+    client = make_client(
+        "google-secret",
+        {"gateway-secret": gateway, "google-secret": google},
+        gateway_key="gateway-secret",
+        arabic_gemini_gateway_max_wait_seconds=0,
+    )
+
+    results = [
+        client.generate_batch([page(1)], validator=complete_validator)
+        for _ in range(5)
+    ]
+
+    assert [item.provider for item in results] == (
+        ["modelgateway_gemini"] * 2 + ["gemini_arabic_flash"] * 3
+    )
+    assert gateway.models.calls == 3
+    assert google.models.calls == 5
+
+
+def test_request_google_rejects_still_gets_the_backup():
+    gateway = FakeClient([response(PAGE_1)])
+    client = make_client(
+        "google-secret",
+        {"gateway-secret": gateway, "google-secret": FakeClient([api_error(404)])},
+        gateway_key="gateway-secret",
+    )
+
+    result = client.generate_batch([page(1)], validator=complete_validator)
+
+    assert result.provider == "modelgateway_gemini"
+
+
+def test_request_google_rejects_stays_an_error_when_the_backup_fails():
+    client = make_client(
+        "google-secret",
+        {
+            "gateway-secret": FakeClient([api_error(503, message="busy")]),
+            "google-secret": FakeClient([api_error(404)]),
+        },
+        gateway_key="gateway-secret",
+        arabic_gemini_gateway_max_wait_seconds=0,
+    )
+
+    with pytest.raises(GeminiRequestInvalid):
+        client.generate_batch([page(1)], validator=complete_validator)
+
+
+def test_broken_backup_leaves_googles_failure_recoverable():
+    client = make_client(
+        "google-secret",
+        {
+            "gateway-secret": FakeClient([ValueError("unreadable seller reply")]),
+            "google-secret": FakeClient([api_error(429)]),
+        },
+        gateway_key="gateway-secret",
+    )
+
+    with pytest.raises(GeminiKeysExhausted) as caught:
+        client.generate_batch([page(1)], validator=complete_validator)
+
+    assert caught.value.final_kind == "rate_limited"

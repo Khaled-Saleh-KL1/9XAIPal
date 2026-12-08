@@ -37,8 +37,8 @@ Arabic decisions need confidence checks; an unresolved style abstains.
 ```text
 PDF -> local language/style classification
     -> English -> configured extractor
-    -> Arabic printed/handwritten -> ModelGateway if configured
-                                  -> direct Gemini keys
+    -> Arabic printed/handwritten -> direct Gemini keys
+                                  -> ModelGateway if configured
                                   -> Gemma on recoverable exhaustion
     -> uncertain -> stored failure -> user confirmation
 Extraction -> normalized chunks -> paper fast / book full processing
@@ -48,7 +48,7 @@ Extraction -> normalized chunks -> paper fast / book full processing
 flowchart TD
   PDF[PDF] --> CLASS[Local language and style classification]
   CLASS -->|English| ENG[Configured extractor]
-  CLASS -->|Printed or enabled handwriting| OCR[ModelGateway then direct Gemini keys]
+  CLASS -->|Printed or enabled handwriting| OCR[Direct Gemini keys then ModelGateway]
   OCR -->|Recoverable exhaustion| GEMMA[Gemma from next uncommitted page]
   CLASS -->|Uncertain| CONFIRM[Stored failure and confirmation choices]
   ENG --> CHUNKS[Normalized chunks]
@@ -57,7 +57,7 @@ flowchart TD
   CHUNKS --> PROFILE[Paper fast or book full processing]
 ```
 
-The gateway is optional; when configured it precedes direct Google keys. Printed and
+The gateway is optional; when configured it backs up the direct Google keys. Printed and
 handwritten requests use different configured model identifiers. Recoverable failures
 can preserve complete pages and continue with Gemma at the next uncommitted page.
 Requests, pages and whole-document output are validated before publication. A limited

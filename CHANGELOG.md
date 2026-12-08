@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Arabic OCR asks the Google Gemini keys first and uses ModelGateway only as the backup; after two failed Google batches the rest of that
+  document asks the gateway first. The gateway's retry time is counted from its own start.
+
 - AI chat, vision and summaries run on RouterHub (`gemma-4-26b`, the only model offered; new required `LLM_API_KEY`).
   Ollama Cloud ended free API use and the NVIDIA backup model had been retired.
 - Arabic OCR is un-paused and uses `gemini-4-hydrogen` for every Gemini route; its Gemma fallback can speak an OpenAI-compatible API

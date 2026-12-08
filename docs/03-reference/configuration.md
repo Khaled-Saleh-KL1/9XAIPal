@@ -114,7 +114,7 @@ See [routing](../05-features/16-arabic-document-routing.md) and
 | `ARABIC_ROUTER_MODEL` | `qwen3-vl:4b-instruct` | Local Ollama language/writing-style classifier. |
 | `ARABIC_ROUTER_BASE_URL` | `http://localhost:11434` | Local classifier endpoint; Compose uses `http://host.docker.internal:11434`. |
 | `ARABIC_ROUTER_TIMEOUT_SECONDS` | `600` | Classifier request timeout in seconds. |
-| `MODELGATEWAY_API_KEY` | empty | Optional gateway credential; configured gateway attempts precede direct Gemini keys. |
+| `MODELGATEWAY_API_KEY` | empty | Optional gateway credential; used when the direct Gemini keys fail. |
 | `MODELGATEWAY_BASE_URL` | `https://www.modelgateway.co` | Gateway endpoint. |
 | `GEMINI_API_KEYS` | empty | Comma-separated direct Gemini keys. Current enabled-OCR startup requires these and probes printed Flash access. |
 | `ARABIC_GATEWAY_PRINTED_MODEL` | `gemini-4-hydrogen` | Configured printed gateway model identifier. |
