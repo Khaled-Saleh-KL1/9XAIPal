@@ -511,7 +511,7 @@ def test_gateway_provider_is_recorded_on_each_page_and_in_summary(tmp_path):
     assert request_log == [{"api_key": "gateway", "model": "gemini-4-hydrogen"}]
 
 
-def test_handwritten_route_uses_gateway_then_google_then_gemma(tmp_path):
+def test_handwritten_route_uses_google_then_gateway_then_gemma(tmp_path):
     from app.extraction.gemini_ocr_client import GeminiOcrClient
 
     pdf = _make_pdf(tmp_path / "handwritten.pdf", 1)
@@ -554,7 +554,7 @@ def test_handwritten_route_uses_gateway_then_google_then_gemma(tmp_path):
         "gemini-4-hydrogen",
         "gemini-4-hydrogen",
     ]
-    assert [request["api_key"] for request in request_log] == ["gateway", "google"]
+    assert [request["api_key"] for request in request_log] == ["google", "gateway"]
     assert result.pages[0].provider == "gemma4_arabic_fallback"
     assert gemma.requested_styles == ["handwritten"]
     assert gemma.handwritten_opt_ins == [True]

@@ -99,8 +99,9 @@ dispatch failure returns 503 with `arabic_confirmation_dispatch_failed`.
 
 ## Provider order, recovery and repair
 
-`GeminiOcrClient` attempts configured ModelGateway first, then the direct Gemini
-key cascade. Printed and handwritten clients select their own configured model
+`GeminiOcrClient` attempts the direct Gemini key cascade first, then a configured
+ModelGateway. After the Google keys fail two batches in a row, the rest of that
+document asks ModelGateway first until Google is needed and answers again. Printed and handwritten clients select their own configured model
 identifiers; the current names are in the configuration reference. Gateway
 attempts are bounded, and repeated gateway batch failures can skip it for the
 remainder of that document.

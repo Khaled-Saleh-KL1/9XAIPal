@@ -3,7 +3,7 @@
 ## v3 OCR provider boundary
 
 PDF OCR has a separate writing-style-aware client in
-`extraction/gemini_ocr_client.py`: configured ModelGateway first, direct Gemini keys
+`extraction/gemini_ocr_client.py`: direct Gemini keys first, a configured ModelGateway
 next, then recoverable continuation through `arabic_fallback.py`. Its local language
 classifier is configured by `ARABIC_ROUTER_*`, rather than the book-chat classifier
 role below. OCR provider provenance is preserved per page/document.

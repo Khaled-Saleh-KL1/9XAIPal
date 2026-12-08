@@ -36,7 +36,7 @@ _RETRY_DELAY_MAX_SEC = 4.0
 _MAX_GATEWAY_ATTEMPTS = 12
 _GATEWAY_RETRY_DELAY_MAX_SEC = 30.0
 _GATEWAY_PROVIDER = "modelgateway_gemini"
-_GATEWAY_FAILED_BATCHES_BEFORE_SKIP = 2
+_FAILED_BATCHES_BEFORE_SKIP = 2
 
 
 def batch_prompt(_pages: Sequence[RenderedPage]) -> str:
@@ -185,7 +185,7 @@ def _retry_after_seconds(error: errors.APIError) -> float | None:
 
 
 class GeminiOcrClient:
-    """Try ModelGateway first, then Google Gemini, with bounded retries."""
+    """Try the Google Gemini keys first, then ModelGateway, with bounded retries."""
 
     def __init__(
         self,
@@ -206,6 +206,7 @@ class GeminiOcrClient:
         self._blocked_keys: dict[int, str] = {}
         self._gateway_blocked = False
         self._gateway_failed_batches = 0
+        self._google_failed_batches = 0
 
     @tracing.traced("llm.gemini_ocr", tracing.LLM, record_args=False)
     def generate_batch(
@@ -225,17 +226,41 @@ class GeminiOcrClient:
         final_provider: str | None = None
 
         gateway_key = self.settings.modelgateway_api_key.strip()
+        google_keys = self.settings.gemini_api_keys
+        providers = ["google"] if google_keys else []
         if gateway_key and not self._gateway_blocked:
+            providers.append("gateway")
+            # ⚠ A busy model costs every key its retries before the backup gets
+            # a turn. After two failed batches in a row the rest of THIS
+            # document asks ModelGateway first; Google stays behind it.
+            if self._google_failed_batches >= _FAILED_BATCHES_BEFORE_SKIP:
+                providers.reverse()
+        elif not gateway_key and not google_keys:
+            final_provider = self._provider_label("google")
+
+        rejected: dict[str, GeminiRequestInvalid] = {}
+        for provider in providers:
             try:
-                gateway_result = self._generate_gateway(
-                    pages,
-                    page_numbers,
-                    validator,
-                    gateway_key,
-                    batch_started,
-                )
-            except GeminiRequestInvalid:
-                raise
+                if provider == "gateway":
+                    result = self._generate_gateway(
+                        pages,
+                        page_numbers,
+                        validator,
+                        gateway_key,
+                        batch_started,
+                    )
+                else:
+                    result = self._generate_key_provider(
+                        provider="google",
+                        pages=pages,
+                        page_numbers=page_numbers,
+                        validator=validator,
+                        keys=google_keys,
+                        batch_started=batch_started,
+                    )
+            except GeminiRequestInvalid as error:
+                rejected[provider] = error
+                self._record_failed_batch(provider)
             except GeminiKeysExhausted as error:
                 prior_usage.extend(error.attempt_usage)
                 prior_metadata.extend(error.attempt_metadata)
@@ -248,67 +273,28 @@ class GeminiOcrClient:
                     page_numbers,
                 )
                 final_kind = error.final_kind
-                final_provider = error.final_provider or _GATEWAY_PROVIDER
-                # ⚠ When every gateway seller is failing, each page would wait
-                # out the gateway's full retry budget before the Google keys
-                # answer (live, 2026-09-30: 16 pages took 10.7 min). After two
-                # exhausted batches in a row the rest of THIS document skips
-                # the gateway; the next document (a new client) tries it again.
-                self._gateway_failed_batches += 1
-                if self._gateway_failed_batches >= _GATEWAY_FAILED_BATCHES_BEFORE_SKIP:
-                    self._gateway_blocked = True
-                    logger.warning(
-                        "ModelGateway failed %d batches in a row; using the fallback "
-                        "providers for the rest of this document",
-                        self._gateway_failed_batches,
-                    )
+                final_provider = error.final_provider or self._provider_label(provider)
+                self._record_failed_batch(provider)
             else:
-                self._gateway_failed_batches = 0
+                if provider == "gateway":
+                    self._gateway_failed_batches = 0
+                else:
+                    self._google_failed_batches = 0
                 return self._with_prior_attempts(
-                    gateway_result,
+                    result,
                     prior_usage,
                     prior_metadata,
                     prior_attempts,
                     batch_started,
                 )
 
-        google_keys = self.settings.gemini_api_keys
-        if google_keys:
-            try:
-                google_result = self._generate_key_provider(
-                    provider="google",
-                    pages=pages,
-                    page_numbers=page_numbers,
-                    validator=validator,
-                    keys=google_keys,
-                    batch_started=batch_started,
-                )
-            except GeminiRequestInvalid:
-                raise
-            except GeminiKeysExhausted as error:
-                prior_usage.extend(error.attempt_usage)
-                prior_metadata.extend(error.attempt_metadata)
-                prior_attempts += error.attempt_count
-                best_partial, best_partial_count = self._better_partial(
-                    best_partial,
-                    best_partial_count,
-                    error.best_partial,
-                    validator,
-                    page_numbers,
-                )
-                final_kind = error.final_kind
-                final_provider = error.final_provider or self._provider_label("google")
-            else:
-                return self._with_prior_attempts(
-                    google_result,
-                    prior_usage,
-                    prior_metadata,
-                    prior_attempts,
-                    batch_started,
-                )
-        elif not gateway_key and prior_attempts == 0:
-            final_kind = "no_keys_configured"
-            final_provider = self._provider_label("google")
+        # Google refusing the request means the configuration is wrong. The
+        # backup breaking must not: Google's own failure may still be one the
+        # caller recovers from.
+        if "google" in rejected:
+            raise rejected["google"]
+        if "gateway" in rejected and not google_keys:
+            raise rejected["gateway"]
 
         exhausted = GeminiKeysExhausted(
             final_kind=final_kind,
@@ -321,6 +307,23 @@ class GeminiOcrClient:
         )
         raise exhausted
 
+    def _record_failed_batch(self, provider: str) -> None:
+        if provider != "gateway":
+            self._google_failed_batches += 1
+            return
+        # ⚠ When every gateway seller is failing, each page would wait out the
+        # gateway's full retry budget (live, 2026-09-30: 16 pages took 10.7
+        # min). After two exhausted batches in a row the rest of THIS document
+        # skips the gateway; the next document (a new client) tries it again.
+        self._gateway_failed_batches += 1
+        if self._gateway_failed_batches >= _FAILED_BATCHES_BEFORE_SKIP:
+            self._gateway_blocked = True
+            logger.warning(
+                "ModelGateway failed %d batches in a row; skipping it for the "
+                "rest of this document",
+                self._gateway_failed_batches,
+            )
+
     def _generate_gateway(
         self,
         pages: Sequence[RenderedPage],
@@ -330,8 +333,10 @@ class GeminiOcrClient:
         batch_started: float,
     ) -> OcrBatchResult:
         batch_size = self.settings.arabic_gemini_gateway_batch_pages
+        # Counted from here, not from the batch start: time already spent on the
+        # Google keys must not eat the gateway's retries.
         budget: dict[str, float] = {
-            "started": batch_started,
+            "started": time.monotonic(),
             "waited": 0.0,
         }
         results: list[OcrBatchResult] = []
@@ -851,8 +856,8 @@ class GeminiOcrClient:
             # 503 while the next attempt — another seller — succeeds (measured
             # on production, 2026-09-30). So for the gateway only a rejected
             # KEY is final; everything else is retried and, once the gateway's
-            # budget is spent, the batch moves on to the Google keys, then
-            # Gemma — never a hard stop.
+            # budget is spent, the batch moves on (to Gemma, or to the Google
+            # keys when the gateway was asked first) — never a hard stop.
             message = GeminiOcrClient._api_error_message(error).lower()
             if code == 401 or (code == 403 and "upstream provider" not in message):
                 return "authentication"
