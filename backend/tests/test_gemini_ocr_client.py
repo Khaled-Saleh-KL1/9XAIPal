@@ -588,7 +588,7 @@ def test_auth_errors_rotate_to_next_key(fake_clients, code):
     "first_outcome",
     [
         pytest.param(api_error(408), id="http-408"),
-        pytest.param(api_error(503), id="http-503"),
+        pytest.param(api_error(500), id="http-500"),
         pytest.param(httpx.ConnectError("mock network failure"), id="network"),
     ],
 )
@@ -857,3 +857,125 @@ def test_broken_backup_leaves_googles_failure_recoverable():
         client.generate_batch([page(1)], validator=complete_validator)
 
     assert caught.value.final_kind == "rate_limited"
+
+
+def test_busy_model_moves_to_the_next_key_without_retrying_this_one(fake_clients):
+    fake_clients["secret-key-1"] = FakeClient([api_error(503)])
+
+    result = make_client("secret-key-1,secret-key-2", fake_clients).generate_batch(
+        [page(1)], validator=complete_validator
+    )
+
+    assert result.key_index == 1
+    assert fake_clients["secret-key-1"].models.calls == 1
+
+
+def test_each_google_request_is_paced_per_key_and_queued(fake_clients, ocr_gates):
+    fake_clients["secret-key-1"] = FakeClient([api_error(429)])
+
+    make_client("secret-key-1,secret-key-2", fake_clients).generate_batch(
+        [page(1)], validator=complete_validator
+    )
+
+    assert [interval for _, interval in ocr_gates.paced] == [12.5, 12.5]
+    assert ocr_gates.paced[0][0] != ocr_gates.paced[1][0]
+    assert ocr_gates.held == ["arabic-ocr:google", "arabic-ocr:google"]
+    assert not any("secret" in name for name, _ in ocr_gates.paced)
+
+
+def test_pacing_can_be_turned_off(fake_clients, ocr_gates):
+    make_client(
+        "secret-key-1", fake_clients, arabic_gemini_requests_per_minute=0
+    ).generate_batch([page(1)], validator=complete_validator)
+
+    assert ocr_gates.paced == []
+    assert ocr_gates.held == ["arabic-ocr:google"]
+
+
+def test_gateway_requests_are_queued_but_not_paced(ocr_gates):
+    make_client(
+        "", {"gateway-secret": FakeClient([response(PAGE_1)])}, gateway_key="gateway-secret"
+    ).generate_batch([page(1)], validator=complete_validator)
+
+    assert ocr_gates.held == ["arabic-ocr:gateway"]
+    assert ocr_gates.paced == []
+
+
+def test_the_starting_key_rotates(fake_clients, ocr_gates):
+    ocr_gates.turn = 1
+
+    result = make_client("secret-key-1,secret-key-2", fake_clients).generate_batch(
+        [page(1)], validator=complete_validator
+    )
+
+    assert result.key_index == 1
+    assert fake_clients["secret-key-1"].models.calls == 0
+
+
+def test_a_key_out_for_the_day_is_not_asked_again_by_a_later_document(fake_clients, ocr_gates):
+    fake_clients["secret-key-1"] = FakeClient(
+        [api_error(429, quota_id="GenerateRequestsPerDayPerProjectPerModel-FreeTier")]
+    )
+    fake_clients["secret-key-2"] = FakeClient([response(PAGE_1)] * 2)
+
+    for _ in range(2):  # a new client each time, as for a new document
+        make_client("secret-key-1,secret-key-2", fake_clients).generate_batch(
+            [page(1)], validator=complete_validator
+        )
+
+    assert fake_clients["secret-key-1"].models.calls == 1
+    assert fake_clients["secret-key-2"].models.calls == 2
+    assert 0 < next(iter(ocr_gates.blocked.values())) <= 25 * 3600
+
+
+def test_google_day_resets_at_pacific_midnight():
+    from datetime import datetime, timezone
+
+    from app.extraction.gemini_ocr_client import _seconds_until_google_day_resets
+
+    now = datetime(2026, 12, 8, 7, 0, tzinfo=timezone.utc)  # 23:00 Pacific
+    assert _seconds_until_google_day_resets(now) == 3600
+
+
+@pytest.mark.parametrize(
+    "writing_style,expected", [("handwritten", "pro-secret"), ("printed", "gateway-secret")]
+)
+def test_pro_gateway_key_is_used_for_handwritten_pages_only(writing_style, expected):
+    used = []
+    client = make_client(
+        "",
+        {},
+        gateway_key="gateway-secret",
+        writing_style=writing_style,
+        modelgateway_pro_api_key="pro-secret",
+    )
+    client.client_factory = lambda key: used.append(key) or FakeClient([response(PAGE_1)])
+
+    client.generate_batch([page(1)], validator=complete_validator)
+
+    assert used == [expected]
+
+
+def test_prompt_asks_for_digits_as_printed():
+    from app.extraction.gemini_ocr_client import batch_prompt
+
+    assert "never turn one into the other" in batch_prompt([page(1)])
+
+
+@pytest.mark.parametrize(
+    "read,stored",
+    [
+        ("عينة \u06f1\u06f2\u06f0\u06f0 في 2025", "عينة \u0661\u0662\u0660\u0660 في 2025"),
+        ("\u067e\u0627\u0631\u0633 \u06f3", "\u067e\u0627\u0631\u0633 \u06f3"),  # a Persian page
+    ],
+)
+def test_persian_digit_forms_become_arabic_digits(read, stored):
+    from app.extraction.arabic_adapter import parse_complete_page_prefix
+
+    parsed = parse_complete_page_prefix(
+        f"<!-- PAGE:1 -->\n{read}\n<!-- END_PAGE:1 -->", (1,), provider="p", model="m"
+    )
+
+    assert parsed.pages[0].markdown == stored
+    assert parsed.pages[0].raw_markdown == read
+

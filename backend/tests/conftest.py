@@ -1,6 +1,7 @@
 import os
 
 import pytest
+from contextlib import contextmanager
 from sqlalchemy import text
 from app.core.config import settings
 from app.database.connection import engine, async_session_factory
@@ -72,3 +73,39 @@ def db_session_sync():
     finally:
         session.close()
 
+
+class _OcrGates:
+    """Stand-in for the Redis gates around Arabic OCR requests: no sleeping, no
+    state shared between tests; records what the client asked for."""
+
+    def __init__(self):
+        self.paced: list[tuple[str, float]] = []
+        self.held: list[str] = []
+        self.blocked: dict[str, float] = {}
+        self.turn = 0
+
+    def acquire_sync(self, name, interval):
+        self.paced.append((name, interval))
+
+    @contextmanager
+    def exclusive_sync(self, name, hold_seconds):
+        self.held.append(name)
+        yield
+
+    def next_turn_sync(self, name):
+        return self.turn
+
+    def set_blocked_sync(self, name, seconds):
+        self.blocked[name] = seconds
+
+    def is_blocked_sync(self, name):
+        return name in self.blocked
+
+
+@pytest.fixture(autouse=True)
+def ocr_gates(monkeypatch):
+    from app.extraction import gemini_ocr_client
+
+    gates = _OcrGates()
+    monkeypatch.setattr(gemini_ocr_client, "rate_limit", gates)
+    return gates

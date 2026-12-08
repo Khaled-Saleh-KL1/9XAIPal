@@ -28,7 +28,8 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from typing import Optional
+from contextlib import contextmanager
+from typing import Iterator, Optional
 
 import redis as redis_sync
 
@@ -138,6 +139,60 @@ def acquire_sync(name: str, interval_seconds: float) -> None:
     _warn_if_slow(name, wait)
     if wait > 0:
         time.sleep(wait)
+
+
+@contextmanager
+def exclusive_sync(name: str, hold_seconds: float) -> Iterator[None]:
+    """One request for ``name`` at a time, across every worker process.
+
+    ``hold_seconds`` must outlast the slowest request: it is when a lock left
+    by a killed worker expires, and the longest a caller waits for its turn
+    before going ahead anyway.
+    """
+    lock = None
+    try:
+        lock = _get_sync_redis().lock(
+            f"ratelimit:inflight:{name}",
+            timeout=hold_seconds,
+            blocking_timeout=hold_seconds,
+        )
+        if not lock.acquire():
+            logger.warning("rate limit: gave up waiting for a turn on %s", name)
+            lock = None
+    except Exception as e:
+        logger.warning("rate limit: Redis unavailable (%s); not queueing %s", e, name)
+        lock = None
+    try:
+        yield
+    finally:
+        if lock is not None:
+            try:
+                lock.release()
+            except Exception:
+                logger.warning("rate limit: turn on %s had already expired", name)
+
+
+def next_turn_sync(name: str) -> int:
+    """A shared counter, so callers can spread requests over several keys."""
+    try:
+        return int(_get_sync_redis().incr(f"ratelimit:turn:{name}")) - 1
+    except Exception:
+        return 0
+
+
+def set_blocked_sync(name: str, seconds: float) -> None:
+    """Remember that a budget is spent, so later jobs do not ask again."""
+    try:
+        _get_sync_redis().set(f"ratelimit:blocked:{name}", "1", ex=max(1, int(seconds)))
+    except Exception as e:
+        logger.warning("rate limit: could not record that %s is spent (%s)", name, e)
+
+
+def is_blocked_sync(name: str) -> bool:
+    try:
+        return bool(_get_sync_redis().exists(f"ratelimit:blocked:{name}"))
+    except Exception:
+        return False
 
 
 def _local_async_lock(name: str) -> asyncio.Lock:

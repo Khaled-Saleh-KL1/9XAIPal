@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 import random
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from collections.abc import Callable, Sequence
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 from google import genai
 from google.genai import errors, types
 
-from app.core import tracing
+from app.core import rate_limit, tracing
 from app.core.config import Settings, settings
 from app.core.logging import get_logger
+from app.extraction.arabic_adapter import DIGIT_RULE
 from app.extraction.arabic_types import (
     GeminiKeysExhausted,
     GeminiOutputInvalid,
@@ -37,6 +40,24 @@ _MAX_GATEWAY_ATTEMPTS = 12
 _GATEWAY_RETRY_DELAY_MAX_SEC = 30.0
 _GATEWAY_PROVIDER = "modelgateway_gemini"
 _FAILED_BATCHES_BEFORE_SKIP = 2
+# Spare room on top of 60 / requests-per-minute.
+_PACE_MARGIN_SEC = 0.5
+
+
+def _key_budget(api_key: str, model: str) -> str:
+    """A shared name for one key's allowance that does not contain the key."""
+    return f"gemini-ocr:{model}:{hashlib.sha256(api_key.encode()).hexdigest()[:12]}"
+
+
+def _seconds_until_google_day_resets(now: datetime | None = None) -> float:
+    """Google's daily request quotas reset at midnight Pacific time."""
+    try:
+        pacific: Any = ZoneInfo("America/Los_Angeles")
+    except Exception:
+        pacific = timezone(timedelta(hours=-8))
+    local = (now or datetime.now(timezone.utc)).astimezone(pacific)
+    midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), pacific)
+    return max(60.0, (midnight - local).total_seconds())
 
 
 def batch_prompt(_pages: Sequence[RenderedPage]) -> str:
@@ -49,6 +70,7 @@ def batch_prompt(_pages: Sequence[RenderedPage]) -> str:
         "For Arabic or mixed Arabic/English pages, read the rightmost column top to bottom, "
         "then each column to the left through the leftmost column, each top to bottom; "
         "keep English spans and numerals in their original order. "
+        f"{DIGIT_RULE} "
         "Do not translate, summarize, infer, perform spelling correction, invent diacritics, "
         "or modernize historical spelling. "
         "Mark illegible text as [غير واضح]. "
@@ -225,7 +247,7 @@ class GeminiOcrClient:
         final_kind = "no_keys_configured"
         final_provider: str | None = None
 
-        gateway_key = self.settings.modelgateway_api_key.strip()
+        gateway_key = self._gateway_key()
         google_keys = self.settings.gemini_api_keys
         providers = ["google"] if google_keys else []
         if gateway_key and not self._gateway_blocked:
@@ -444,10 +466,21 @@ class GeminiOcrClient:
                 final_provider=provider_label,
             )
 
-        for key_index, api_key in enumerate(keys):
-            if provider == "google" and key_index in self._blocked_keys:
-                final_kind = self._blocked_keys[key_index]
-                continue
+        order = list(range(len(keys)))
+        if provider == "google" and len(keys) > 1:
+            # Start on a different key each time so no single key's minute
+            # fills up while the others sit idle.
+            first = rate_limit.next_turn_sync("gemini-ocr") % len(keys)
+            order = order[first:] + order[:first]
+        for key_index in order:
+            api_key = keys[key_index]
+            if provider == "google":
+                if key_index in self._blocked_keys:
+                    final_kind = self._blocked_keys[key_index]
+                    continue
+                if rate_limit.is_blocked_sync(_key_budget(api_key, model)):
+                    final_kind = "daily_quota"
+                    continue
             rate_retry_used = False
             for attempt_index in range(max_attempts):
                 attempt_started = time.monotonic()
@@ -455,11 +488,7 @@ class GeminiOcrClient:
                 client = None
                 try:
                     client = self._make_client(api_key, provider)
-                    response = client.models.generate_content(
-                        model=model,
-                        contents=self._contents(pages, provider),
-                        config=self._request_config(provider),
-                    )
+                    response = self._send(client, provider, api_key, model, pages)
                 except errors.APIError as error:
                     _safe_close(client)
                     duration_ms = self._elapsed_ms(attempt_started)
@@ -500,6 +529,11 @@ class GeminiOcrClient:
                             self._gateway_blocked = True
                         else:
                             self._blocked_keys[key_index] = final_kind
+                            if final_kind == "daily_quota":
+                                rate_limit.set_blocked_sync(
+                                    _key_budget(api_key, model),
+                                    _seconds_until_google_day_resets(),
+                                )
                         break
 
                     if provider == "gateway":
@@ -531,6 +565,10 @@ class GeminiOcrClient:
                         rate_retry_used = True
                         self.sleep(retry_after)
                         continue
+                    # "High demand" is the model, not the key, and still
+                    # spends one of the key's requests: go to the next key.
+                    if code == 503:
+                        break
                     if (
                         final_kind in {"timeout", "transient_http"}
                         and attempt_index + 1 < max_attempts
@@ -720,6 +758,35 @@ class GeminiOcrClient:
         if final_kind == "invalid_output" and last_output_error is not None:
             raise exhausted from last_output_error
         raise exhausted
+
+    def _send(
+        self,
+        client: Any,
+        provider: str,
+        api_key: str,
+        model: str,
+        pages: Sequence[RenderedPage],
+    ) -> Any:
+        """One request at a time per provider, no faster than a key allows."""
+        contents = self._contents(pages, provider)
+        config = self._request_config(provider)
+        hold = self.settings.arabic_gemini_timeout_seconds + 60
+        with rate_limit.exclusive_sync(f"arabic-ocr:{provider}", hold):
+            per_minute = self.settings.arabic_gemini_requests_per_minute
+            if provider == "google" and per_minute:
+                rate_limit.acquire_sync(
+                    _key_budget(api_key, model), 60 / per_minute + _PACE_MARGIN_SEC
+                )
+            return client.models.generate_content(
+                model=model, contents=contents, config=config
+            )
+
+    def _gateway_key(self) -> str:
+        if self.writing_style == "handwritten":
+            pro = self.settings.modelgateway_pro_api_key.strip()
+            if pro:
+                return pro
+        return self.settings.modelgateway_api_key.strip()
 
     def _make_client(self, api_key: str, provider: str) -> Any:
         if self.client_factory is not None:

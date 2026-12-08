@@ -51,6 +51,25 @@ _BASELINE_MARKDOWN = MarkdownIt("gfm-like", {"html": True, "linkify": False})
 NO_TEXT_MARKER = "[NO_TEXT]"
 
 
+DIGIT_RULE = (
+    "Copy every number in the digits it is printed with: Arabic digits "
+    "(\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669) stay Arabic and "
+    "English digits (0123456789) stay English; never turn one into the other."
+)
+
+# Models sometimes answer an Arabic page's digits with the Persian forms, which
+# look alike but are different characters, so searching for them fails.
+_PERSIAN_TO_ARABIC_DIGITS = {0x06F0 + n: 0x0660 + n for n in range(10)}
+_PERSIAN_LETTERS_RE = re.compile("[\u067e\u0686\u0698\u06af]")
+
+
+def restore_arabic_digits(markdown: str) -> str:
+    """Persian digit forms back to Arabic ones, unless the page is Persian."""
+    if _PERSIAN_LETTERS_RE.search(markdown):
+        return markdown
+    return markdown.translate(_PERSIAN_TO_ARABIC_DIGITS)
+
+
 def parse_complete_page_prefix(
     raw_response: str,
     expected_pages: Sequence[int],
@@ -113,7 +132,7 @@ def parse_complete_page_prefix(
             ArabicOcrPage(
                 page_number=expected_number,
                 raw_markdown=page_markdown,
-                markdown=page_markdown,
+                markdown=restore_arabic_digits(page_markdown),
                 provider=provider,
                 model=model,
             )
