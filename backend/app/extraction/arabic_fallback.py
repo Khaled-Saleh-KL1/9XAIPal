@@ -17,7 +17,7 @@ import httpx
 from app.core import tracing
 from app.core.config import Settings, settings
 from app.core.logging import get_logger
-from app.extraction.arabic_adapter import parse_complete_page_prefix
+from app.extraction.arabic_adapter import DIGIT_RULE, parse_complete_page_prefix
 from app.extraction.arabic_types import (
     GemmaKeysExhausted,
     GemmaOutputInvalid,
@@ -280,6 +280,7 @@ class GemmaArabicFallback:
             "Read the rightmost column top to bottom, then each column to the left "
             "through the leftmost column, each top to bottom; "
             "keep any English spans and numerals in their original order. "
+            f"{DIGIT_RULE} "
             "Do not translate, summarize, infer, perform spelling correction, invent diacritics, "
             "or modernize historical spelling. "
             "Mark illegible text as [غير واضح]. "

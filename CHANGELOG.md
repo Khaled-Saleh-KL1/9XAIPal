@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Arabic OCR stays inside Google's free limits: one request at a time, 5 a minute per key (`ARABIC_GEMINI_REQUESTS_PER_MINUTE`),
+  rotating keys, no same-key retry on "high demand", and a key out for the day is skipped until it resets.
+- Optional `MODELGATEWAY_PRO_API_KEY` for handwritten pages.
+- OCR keeps numbers in the digits printed (Arabic stays Arabic, English stays English).
+
 - Arabic OCR asks the Google Gemini keys first and uses ModelGateway only as the backup; after two failed Google batches the rest of that
   document asks the gateway first. The gateway's retry time is counted from its own start.
 

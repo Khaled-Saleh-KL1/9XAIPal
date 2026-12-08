@@ -99,6 +99,13 @@ dispatch failure returns 503 with `arabic_confirmation_dispatch_failed`.
 
 ## Provider order, recovery and repair
 
+Requests go out one at a time per provider. Each direct Google key is held to
+`ARABIC_GEMINI_REQUESTS_PER_MINUTE` (5, the free `gemini-4-hydrogen` limit; a "high
+demand" 503 counts against it, so the client moves to the next key instead of
+retrying). The starting key rotates, and a key that reports its daily quota is left
+alone until midnight Pacific. Handwritten pages use `MODELGATEWAY_PRO_API_KEY` on the
+gateway when it is set. Numbers are kept in the digits they are printed with.
+
 `GeminiOcrClient` attempts the direct Gemini key cascade first, then a configured
 ModelGateway. After the Google keys fail two batches in a row, the rest of that
 document asks ModelGateway first until Google is needed and answers again. Printed and handwritten clients select their own configured model

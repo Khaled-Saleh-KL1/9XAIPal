@@ -80,6 +80,12 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("MODELGATEWAY_API_KEY", "modelgateway_api_key"),
     )
+    # Optional second gateway key used for handwritten pages only (the "pro"
+    # route), so that model's usage and balance can be kept apart.
+    modelgateway_pro_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("MODELGATEWAY_PRO_API_KEY", "modelgateway_pro_api_key"),
+    )
     modelgateway_base_url: str = Field(
         default="https://www.modelgateway.co",
         validation_alias=AliasChoices("MODELGATEWAY_BASE_URL", "modelgateway_base_url"),
@@ -93,6 +99,10 @@ class Settings(BaseSettings):
     arabic_gateway_printed_model: str = "gemini-4-hydrogen"
     arabic_gateway_handwritten_model: str = "gemini-4-hydrogen"
     arabic_gemini_timeout_seconds: float = Field(default=120.0, gt=0)
+    # Google counts requests per key (project) and per model; the free tier of
+    # gemini-4-hydrogen allows 5 a minute, and a "high demand" 503 counts too
+    # (measured 2026-12-08). 0 turns the pacing off (paid keys).
+    arabic_gemini_requests_per_minute: int = Field(default=5, ge=0)
     arabic_gemini_retry_after_max_seconds: float = Field(default=10.0, ge=0, le=60)
     # Not a Pro model: free-tier Gemini keys have no Pro quota.
     arabic_gemini_handwritten_model: str = "gemini-4-hydrogen"
