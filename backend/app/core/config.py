@@ -3,7 +3,7 @@
 import re
 from typing import Literal
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.logging import get_logger
@@ -46,6 +46,10 @@ class Settings(BaseSettings):
 
     # Storage
     storage_root: str = "app/storage"
+    r2_bucket: str = ""
+    r2_endpoint_url: str = ""
+    r2_access_key_id: SecretStr = SecretStr("")
+    r2_secret_access_key: SecretStr = SecretStr("")
 
     # MinerU (installed CLI for PDF extraction). MinerU 3.x ships the `mineru`
     # binary; the legacy `magic-pdf` 0.x package is abandoned.

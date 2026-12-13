@@ -671,3 +671,19 @@ current guards and native article handoff without wrapping guards twice. Early s
 revisions also receive queue-scoped recovery and explicit roles. English/PDF extraction
 functions are retained from the restored revision; only the URL adoption/handoff phase
 is refreshed for queue-aware revisions.
+
+## Private R2 originals
+
+To store original PDFs in R2, set `R2_BUCKET`, `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`,
+and `R2_SECRET_ACCESS_KEY` in the private backend `.env` and recreate the API and
+workers together. Use a private bucket with bucket-scoped Object Read & Write
+credentials. The backend makes R2 requests and keeps the existing authenticated
+download URLs. Workers download a temporary PDF for processing. Generated files
+and non-PDF content remain in local storage.
+
+From the deployed backend, copy and verify existing originals with
+`docker compose -f docker-compose.prod.yml exec -T api python -m scripts.copy_original_pdfs_to_r2`.
+The command keeps local originals and reports documents whose original is missing.
+A rollback to code that only reads local storage requires downloading any
+R2-only originals into `assets/<document-id>.pdf` and, for queued work, into
+`documents/<filename>` before disabling R2.

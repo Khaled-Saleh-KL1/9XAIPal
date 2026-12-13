@@ -83,6 +83,42 @@ async def test_same_file_same_document_one_job(client, db_session):
     assert await db_session.scalar(text('SELECT count(*) FROM ingestion_jobs')) == 1
     documents.process_ingestion.delay.assert_called_once()
 
+
+async def test_r2_upload_and_authenticated_range_download(client, monkeypatch):
+    from botocore.response import StreamingBody
+
+    from app.core.paths import assets_dir
+    from app.services import original_pdfs
+
+    monkeypatch.setattr(settings, "r2_bucket", "papers")
+    uploads = {}
+    staged = []
+
+    def store(paper_id, path):
+        uploads[str(paper_id)] = path.read_bytes()
+        staged.append(path)
+
+    def download(paper_id, byte_range):
+        assert byte_range == "bytes=0-4"
+        part = uploads[str(paper_id)][:5]
+        return {"Body": StreamingBody(BytesIO(part), len(part)), "ContentLength": len(part),
+                "ContentRange": f"bytes 0-4/{len(PDF)}"}
+
+    monkeypatch.setattr(original_pdfs, "store", store)
+    monkeypatch.setattr(original_pdfs, "download", download)
+    response = await upload(client)
+    assert response.status_code == 201
+    paper = response.json()["id"]
+    assert uploads == {paper: PDF}
+    assert not staged[0].exists()
+    assert not (assets_dir() / f"{paper}.pdf").exists()
+    documents.process_ingestion.delay.assert_called_once()
+
+    raw = await client.get(f"/api/v1/documents/{paper}/raw", headers={"Range": "bytes=0-4"})
+    assert raw.status_code == 206
+    assert raw.content == PDF[:5]
+    assert raw.headers["cache-control"] == "private, no-store"
+
 async def test_failed_reupload_same_row(client, db_session):
     first = await upload(client)
     doc = first.json()['id']

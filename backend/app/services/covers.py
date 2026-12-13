@@ -24,6 +24,7 @@ from uuid import UUID
 
 from app.core.logging import get_logger
 from app.core.paths import assets_dir, covers_dir, documents_dir
+from app.services import original_pdfs
 
 logger = get_logger(__name__)
 
@@ -56,24 +57,6 @@ def _failed_marker(document_id: UUID | str) -> Path:
     return covers_dir() / f"{document_id}.failed"
 
 
-def _source_pdf(document_id: UUID | str, filename: Optional[str]) -> Optional[Path]:
-    """The PDF to render from, preferring the per-document asset copy.
-
-    Upload writes the same bytes twice — ``assets/<id>.pdf`` and
-    ``documents/<filename>`` — and either will do. The asset copy is tried
-    first because it is keyed by id, so it stays findable even when the
-    document row's ``filename`` has drifted from what is on disk.
-    """
-    asset = assets_dir() / f"{document_id}.pdf"
-    if asset.exists():
-        return asset
-    if filename:
-        raw = documents_dir() / filename
-        if raw.exists():
-            return raw
-    return None
-
-
 def render_cover(document_id: UUID | str, filename: Optional[str]) -> Optional[Path]:
     """Return the cached cover, rendering it first if it does not exist yet.
 
@@ -95,33 +78,22 @@ def render_cover(document_id: UUID | str, filename: Optional[str]) -> Optional[P
             return None
         marker.unlink(missing_ok=True)  # old failure: try once more
 
-    src = _source_pdf(document_id, filename)
-    if not src:
-        return None
-
     try:
         # Imported here rather than at module scope: PyMuPDF is a heavy native
         # extension, and the API process should not pay to load it at startup
         # for a feature that may never be used in a given run.
         import fitz  # PyMuPDF
 
-        with fitz.open(str(src)) as doc:
-            if doc.page_count < 1:
+        legacy = [assets_dir() / f"{document_id}.pdf"]
+        if filename:
+            legacy.append(documents_dir() / filename)
+        with original_pdfs.local_copy(document_id, *legacy) as src:
+            if src is None:
                 return None
-            page = doc.load_page(0)
-            # Derive the zoom from the page's own width so a US Letter page and
-            # an A4 one come back the same number of pixels wide, instead of the
-            # grid holding covers of two different sizes.
-            width, height = max(1.0, page.rect.width), max(1.0, page.rect.height)
-            zoom = _WIDTH_PX / width
-            # Clamp BEFORE rendering: a page this tall at 480 px wide is far
-            # over budget, so shrink it (the cover just ends up narrower).
-            if width * height * zoom * zoom > _MAX_PIXELS:
-                zoom = (_MAX_PIXELS / (width * height)) ** 0.5
-            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            pix.save(str(out), jpg_quality=_QUALITY)
-        return out if out.exists() else None
+            return _render_pdf_cover(fitz, src, out)
+    except original_pdfs.StorageUnavailable:
+        logger.warning("Original PDF temporarily unavailable for cover %s", document_id)
+        return None
     except Exception:
         logger.exception("cover render failed for %s", document_id)
         try:
@@ -130,6 +102,26 @@ def render_cover(document_id: UUID | str, filename: Optional[str]) -> Optional[P
         except OSError:
             pass
         return None
+
+
+def _render_pdf_cover(fitz, src: Path, out: Path) -> Optional[Path]:
+    with fitz.open(str(src)) as doc:
+        if doc.page_count < 1:
+            return None
+        page = doc.load_page(0)
+        # Derive the zoom from the page's own width so a US Letter page and
+        # an A4 one come back the same number of pixels wide, instead of the
+        # grid holding covers of two different sizes.
+        width, height = max(1.0, page.rect.width), max(1.0, page.rect.height)
+        zoom = _WIDTH_PX / width
+        # Clamp BEFORE rendering: a page this tall at 480 px wide is far
+        # over budget, so shrink it (the cover just ends up narrower).
+        if width * height * zoom * zoom > _MAX_PIXELS:
+            zoom = (_MAX_PIXELS / (width * height)) ** 0.5
+        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        pix.save(str(out), jpg_quality=_QUALITY)
+    return out if out.exists() else None
 
 
 def delete_cover(document_id: UUID | str) -> None:
