@@ -44,6 +44,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.llm import availability
 from app.llm import ollama_client, resolver
+from app.llm.http import model_http_client
 from app.llm.resolver import LLMTarget
 
 logger = get_logger(__name__)
@@ -232,9 +233,9 @@ async def _chat_once(
     url = f"{target.base_url}/chat/completions"
     if target.provider == "nvidia":
         await resolver.throttle_nvidia_key(target.key_index)
-    async with httpx.AsyncClient(timeout=_CLOUD_TIMEOUT) as client:
+    async with model_http_client() as client:
         try:
-            response = await client.post(url, json=payload, headers=_headers(target))
+            response = await client.post(url, json=payload, headers=_headers(target), timeout=_CLOUD_TIMEOUT)
             response.raise_for_status()
         except httpx.HTTPStatusError as e:
             body = e.response.text[:500]
@@ -335,9 +336,11 @@ async def _stream_once(
     content_parts: list[str] = []
     final_model = resolved
     finish_reason: Optional[str] = None
-    async with httpx.AsyncClient(timeout=_CLOUD_TIMEOUT) as client:
+    async with model_http_client() as client:
         try:
-            async with client.stream("POST", url, json=payload, headers=_headers(target)) as response:
+            async with client.stream(
+                "POST", url, json=payload, headers=_headers(target), timeout=_CLOUD_TIMEOUT,
+            ) as response:
                 if response.status_code >= 400:
                     body = (await response.aread()).decode("utf-8", "replace")[:500]
                     raise ModelUnavailable(

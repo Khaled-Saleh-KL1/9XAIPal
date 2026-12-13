@@ -14,6 +14,7 @@ from app.core.paths import ensure_storage_dirs
 from app.database.connection import engine, verify_connection, async_session_factory
 from app.database.migrations import apply_migrations
 from app.database.pgvector import create_vector_index, ensure_vector_dimension
+from app.llm.http import model_http_pool
 
 logger = get_logger(__name__)
 
@@ -236,7 +237,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _clean_up_storage(session)
 
     logger.info("9XAIPal backend ready")
-    yield
+    async with model_http_pool():
+        yield
 
     # Shutdown
     logger.info("Shutting down 9XAIPal backend")
