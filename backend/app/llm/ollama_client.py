@@ -8,6 +8,7 @@ import httpx
 from app.api.errors import ModelUnavailable
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.llm.http import model_http_client
 
 logger = get_logger(__name__)
 
@@ -110,7 +111,7 @@ async def chat(
     # model loads into VRAM, or large-context prompts) regularly exceeds 2 min.
     # Connect/write stay short so genuine network errors still fail fast.
     timeout = httpx.Timeout(connect=10.0, read=600.0, write=10.0, pool=10.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with model_http_client() as client:
         resolved_model = await _resolve_model_tag(client, requested_model)
         payload = {
             "model": resolved_model,
@@ -120,7 +121,7 @@ async def chat(
             "options": options,
         }
         try:
-            response = await client.post(url, json=payload, headers=_ollama_headers(api_key))
+            response = await client.post(url, json=payload, headers=_ollama_headers(api_key), timeout=timeout)
             response.raise_for_status()
         except httpx.HTTPStatusError as e:
             body = e.response.text[:500]
@@ -168,7 +169,7 @@ async def stream_chat(
     content_parts: list[str] = []
     prompt_tokens = None
     completion_tokens = None
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with model_http_client() as client:
         resolved_model = await _resolve_model_tag(client, requested_model)
         payload = {
             "model": resolved_model,
@@ -178,7 +179,9 @@ async def stream_chat(
             "options": options,
         }
         try:
-            async with client.stream("POST", url, json=payload, headers=_ollama_headers(api_key)) as response:
+            async with client.stream(
+                "POST", url, json=payload, headers=_ollama_headers(api_key), timeout=timeout,
+            ) as response:
                 if response.status_code >= 400:
                     body = (await response.aread()).decode("utf-8", "replace")[:500]
                     logger.error(f"Ollama stream HTTP {response.status_code}: {body}")
