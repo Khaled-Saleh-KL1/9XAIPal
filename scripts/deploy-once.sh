@@ -20,7 +20,7 @@
 #   frontend  SPA build only; no container is rebuilt or restarted
 #   none      nothing built, nothing restarted — the files were synced and
 #             the health check confirms the site is still up
-# The health check runs in every scope: it is what "deployed" means here.
+# The API and both queue workers must be ready in every scope.
 set -euo pipefail
 
 : "${DEPLOY_DIR:?DEPLOY_DIR must be set}"
@@ -155,15 +155,33 @@ case "$SCOPE" in
     ;;
 esac
 
-echo "Waiting for health check..."
-for i in $(seq 1 20); do
-  if curl -sf http://127.0.0.1:8000/api/v1/health >/dev/null; then
-    echo "Healthy after ${i} attempt(s)."
+compose_services_healthy() {
+  local containers states
+  local -a ids
+  containers=$(compose ps -q api celery_worker celery_worker_light) || return 1
+  mapfile -t ids <<< "$containers"
+  [ "${#ids[@]}" -eq 3 ] || return 1
+  states=$(docker inspect --format '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{end}}' "${ids[@]}") || return 1
+  [ "$states" = $'running/healthy\nrunning/healthy\nrunning/healthy' ]
+}
+
+deployment_ready() {
+  compose_services_healthy &&
+    curl -fsS --max-time 8 http://127.0.0.1:8000/api/v1/health |
+      python3 -c 'import json,sys; status=json.load(sys.stdin); sys.exit(0 if status.get("status") == status.get("database") == "ok" else 1)'
+}
+
+echo "Waiting for the API, database and both Celery workers..."
+deadline=$((SECONDS + 150))
+while (( SECONDS < deadline )); do
+  if deployment_ready; then
+    echo "API and both queue workers are healthy."
     exit 0
   fi
   sleep 3
 done
 
-echo "::error::API did not become healthy within 60s of deploy."
-(cd "$DEPLOY_DIR/backend" && docker compose -f docker-compose.prod.yml logs --tail=200 api)
+echo "::error::API, database, or a queue worker did not become ready within 150s of deploy."
+compose ps -a api celery_worker celery_worker_light || true
+compose logs --tail=100 api || true
 exit 1
