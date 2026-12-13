@@ -21,6 +21,7 @@ from app.services import chunks as chunk_service
 from app.services import documents as doc_service
 from app.services.outline import heading_level
 from app.services import book_outline
+from app.services import original_pdfs
 from app.services.references import extract_author_year, parse_references_with_style, title_candidates
 from app.services.reference_finder import canonical_pdf_url, find_pdf_on_web
 from app.services.ingestion import create_ingestion_job, update_job_status as update_job_status_svc
@@ -401,9 +402,11 @@ async def list_chapters(
         # native-extension CPU + disk I/O, same cost class as the cover
         # endpoint's page rasterization (see documents.py) — inline here it
         # would stall every other request for its duration on each book-open.
-        entries = await run_in_threadpool(
-            book_outline.read_pdf_outline, documents_dir() / filename
-        )
+        def _read_outline():
+            with original_pdfs.local_copy(paper_id, documents_dir() / filename) as source_pdf:
+                return book_outline.read_pdf_outline(source_pdf) if source_pdf is not None else []
+
+        entries = await run_in_threadpool(_read_outline)
         if len(entries) >= 2:
             page_starts = await chunk_repo.get_page_starts(db, paper_id)
             # Subtitles merged into their chapter, then only the chapter

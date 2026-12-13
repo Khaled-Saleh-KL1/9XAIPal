@@ -409,19 +409,12 @@ def _queue_search_vector_if_embedding_skipped(session, document_id: UUID) -> Non
 @responsive_task
 def process_ingestion(self, document_id: str, job_id: str, filename: str, *, execution_generation: int = 0) -> dict:
     """Run MinerU extraction → structural chunking → asset linking pipeline synchronously."""
+    from app.services import original_pdfs
+
     logger.info(f"[celery] process_ingestion start document={document_id} job={job_id}")
     
     doc_uuid = UUID(document_id)
     job_uuid = UUID(job_id)
-    pdf_path = documents_dir() / filename
-
-    if not pdf_path.exists():
-        logger.error(f"PDF not found: {pdf_path}")
-        with sync_session() as session:
-            update_document_status_sync(session, doc_uuid, "failed", error_message=f"PDF not found: {pdf_path}")
-            update_job_status_sync(session, job_uuid, JobStatus.FAILED, error_message=f"PDF not found: {pdf_path}")
-            session.commit()
-        return {"document_id": document_id, "job_id": job_id, "status": "failed"}
 
     try:
         check_disk_headroom()
@@ -435,7 +428,15 @@ def process_ingestion(self, document_id: str, job_id: str, filename: str, *, exe
         return {"document_id": document_id, "job_id": job_id, "status": "failed"}
 
     try:
-        with sync_session() as session:
+        legacy = documents_dir() / filename
+        with original_pdfs.local_copy(doc_uuid, legacy) as pdf_path, sync_session() as session:
+            if pdf_path is None:
+                msg = f"PDF not found: {legacy}"
+                logger.error(msg)
+                update_document_status_sync(session, doc_uuid, "failed", error_message=msg)
+                update_job_status_sync(session, job_uuid, JobStatus.FAILED, error_message=msg)
+                session.commit()
+                return {"document_id": document_id, "job_id": job_id, "status": "failed"}
             run_pipeline_sync(
                 session,
                 document_id=doc_uuid,

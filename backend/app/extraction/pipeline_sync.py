@@ -1065,13 +1065,16 @@ def _adopt_pdf_from_url(
 
 
 def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
+    from app.services import original_pdfs
+
     # Concurrent source deliveries may both finish their fetch before the
     # first adoption commits. Serialize the row transition and check again.
     existing = session.execute(
         text("SELECT filename, doc_kind FROM documents WHERE id=:id FOR UPDATE"),
         {"id": document_id},
     ).mappings().first()
-    if existing and existing["doc_kind"] in ("book", "paper") and existing["filename"] == f"{document_id}.pdf" and (documents_dir() / existing["filename"]).is_file():
+    if (existing and existing["doc_kind"] in ("book", "paper") and existing["filename"] == f"{document_id}.pdf"
+            and ((documents_dir() / existing["filename"]).is_file() or original_pdfs.remote_exists(document_id))):
         session.commit()
         return
 
@@ -1081,8 +1084,11 @@ def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
     # An article row has never committed adoption. Old direct writers could
     # leave either file truncated; replace both with the complete fetched
     # bytes. The filesystem lock fences publication even if the DB lock dies.
-    os.replace(staged, documents_dir() / f"{document_id}.pdf")
-    if assets_dir() != documents_dir():
+    if original_pdfs.enabled():
+        original_pdfs.store(document_id, staged)
+    else:
+        os.replace(staged, documents_dir() / f"{document_id}.pdf")
+    if not original_pdfs.enabled() and assets_dir() != documents_dir():
         fd, temporary = tempfile.mkstemp(prefix=".url-pdf-", dir=assets_dir())
         os.close(fd)
         raw = Path(temporary)
@@ -1269,6 +1275,8 @@ def run_article_pipeline_sync(
         try_tavily_extract_fallback,
     )
 
+    from app.services import original_pdfs
+
     handoff = pdf_handoff or _publish_adopted_pdf
 
     # A source late-ack redelivery can arrive while ingest is reading the
@@ -1282,7 +1290,7 @@ def run_article_pipeline_sync(
     ).mappings().first()
     session.commit()
     if adopted and adopted["doc_kind"] in ("book", "paper") and adopted["filename"].endswith(".pdf"):
-        if (documents_dir() / adopted["filename"]).is_file():
+        if (documents_dir() / adopted["filename"]).is_file() or original_pdfs.remote_exists(document_id):
             handoff(document_id, job_id, adopted["filename"])
             return False
         if adopted["execution_state"] == "running":

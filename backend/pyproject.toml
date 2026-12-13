@@ -43,6 +43,7 @@ dependencies = [
 
     # File & PDF handling
     "aiofiles",
+    "boto3",
     "pypdf",
     "pymupdf",               # PyMuPDF fallback when MinerU is unavailable (imported as 'fitz')
 

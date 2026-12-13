@@ -2,14 +2,18 @@
 
 import os
 import hashlib
+import re
 import shutil
 import traceback
+from contextlib import closing
 from pathlib import Path
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import aiofiles
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, Response, Header, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +38,7 @@ from app.services.upload_admission import accept_identity, cache_idempotency, no
 from app.services import covers as cover_service
 from app.services import documents as doc_service
 from app.services import library_search
+from app.services import original_pdfs
 from app.services.reference_finder import canonical_pdf_url
 from app.services.ingestion import (
     check_queue_capacity,
@@ -182,7 +187,12 @@ async def upload_paper(
         doc, job, duplicate = await accept_identity(db,user_id=current_user['id'],identity=sha,
             idem_key=idempotency_key,filename=filename,original_filename=file.filename or 'unknown.pdf',
             file_size_bytes=size,doc_kind=kind if kind in ('book','paper') else 'paper')
-        if not duplicate:
+        use_r2 = original_pdfs.enabled()
+        if use_r2:
+            if not duplicate or job is not None:
+                # Save the validated original before committing the intake and dispatching work.
+                await run_in_threadpool(original_pdfs.store, doc['id'], dest)
+        elif not duplicate:
             raw_path = assets_dir() / f"{doc['id']}.pdf"
             await run_in_threadpool(shutil.copyfile,dest,raw_path)
         else:
@@ -199,6 +209,8 @@ async def upload_paper(
             dest.unlink(missing_ok=True)
         await db.commit()
         accepted = True
+        if use_r2:
+            dest.unlink(missing_ok=True)
         await cache_idempotency(current_user['id'],idempotency_key,sha,doc['id'])
         await _dispatch_upload(db,doc,job)
         response.status_code = 200 if duplicate else 201
@@ -281,6 +293,7 @@ def _raw_response_kind(doc_kind: str | None, pages: list) -> str:
 @router.get("/{paper_id}/raw")
 async def download_raw_paper(
     paper_id: UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
@@ -333,15 +346,42 @@ async def download_raw_paper(
     if not raw_path.exists():
         # Fallback: try from documents dir
         raw_path = documents_dir() / doc["filename"]
-    if not raw_path.exists():
-        raise DocumentNotFound(str(paper_id))
-
     # ⚠ Only the SUGGESTED save name changes here. `filename`/`original_filename`
     # on the row are untouched (see rename_paper's docstring) — this is just the
     # Content-Disposition header, so a rename can win here too without touching
     # the on-disk key or losing the as-uploaded name from the database.
     title = (doc.get("title") or "").strip()
     download_name = f"{title}.pdf" if title else doc["original_filename"]
+
+    if not raw_path.is_file():
+        requested = request.headers.get("range", "")
+        byte_range = requested if re.fullmatch(r"bytes=(?:[0-9]+-[0-9]*|-[0-9]+)", requested) else None
+        try:
+            remote = await run_in_threadpool(original_pdfs.download, paper_id, byte_range)
+        except original_pdfs.InvalidRange:
+            raise HTTPException(status_code=416, detail="Invalid PDF byte range") from None
+        if remote is None:
+            raise DocumentNotFound(str(paper_id))
+
+        body = remote["Body"]
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f"attachment; filename*=utf-8''{quote(download_name, safe='')}",
+            "Content-Length": str(remote["ContentLength"]),
+        }
+        content_range = remote.get("ContentRange")
+        if content_range:
+            headers["Content-Range"] = content_range
+
+        def _stream_body():
+            with closing(body):
+                yield from body.iter_chunks(chunk_size=1024 * 1024)
+
+        return StreamingResponse(
+            _stream_body(), status_code=206 if content_range else 200,
+            headers=headers, media_type="application/pdf", background=BackgroundTask(body.close),
+        )
 
     return FileResponse(
         path=str(raw_path),
@@ -678,6 +718,11 @@ async def delete_paper(
     # paper freezes every other request in the process for the duration,
     # including other people's reading.
     def _remove_artefacts() -> None:
+        try:
+            original_pdfs.delete(paper_id)
+        except original_pdfs.StorageUnavailable:
+            logger.exception("Could not remove R2 original for document %s", paper_id)
+
         # 1. Raw upload under documents/<filename>
         raw_upload = documents_dir() / deleted["filename"]
         try:
@@ -798,36 +843,38 @@ async def rechunk_paper(
         glyphs_repaired = 0
         code_blocks_cropped = 0
         headings_report: dict = {}
-        source_pdf = documents_dir() / (doc.get("filename") or "")
-        # Arabic OCR output is never put through the MinerU repairs — the
-        # same rule the ingestion pipeline applies (spec §2.8).
-        if source_pdf.exists() and mineru_repairs_apply(doc.get("extractor")):
-            try:
-                glyphs_repaired = repair_chunks(chunks, source_pdf)
-            except Exception:
-                logger.exception("[glyph-repair] failed during rechunk (non-fatal)")
-            # Headings: levels from the PDF's outline, non-headings demoted —
-            # see extraction/heading_repair.py. Here as well as in the
-            # pipeline so a book already on disk is repaired by a re-chunk.
-            try:
-                from app.extraction.heading_repair import repair_headings
-                from app.services.book_outline import read_pdf_outline
-                headings_report = repair_headings(chunks, read_pdf_outline(source_pdf)).as_dict()
-            except Exception:
-                logger.exception("[heading-repair] failed during rechunk (non-fatal)")
-            # Only meaningful for the content_list.json path — MinerU never
-            # crops literal code/schema listings itself, so bbox_json is what
-            # crop_code_blocks needs, and only create_chunks_from_content_list
-            # (not the markdown fallback) stashes it (see chunker.py).
-            if content_list is not None:
+        legacy = documents_dir() / (doc.get("filename") or "")
+        with original_pdfs.local_copy(paper_id, legacy) as source_pdf:
+            # Arabic OCR output is never put through the MinerU repairs — the
+            # same rule the ingestion pipeline applies (spec §2.8).
+            if source_pdf is not None and mineru_repairs_apply(doc.get("extractor")):
                 try:
-                    code_blocks_cropped = crop_code_blocks(
-                        chunks, source_pdf, content_list.parent / "images"
-                    )
+                    glyphs_repaired = repair_chunks(chunks, source_pdf)
                 except Exception:
-                    logger.exception("[code-crop] failed during rechunk (non-fatal)")
-        else:
-            logger.warning("[glyph-repair] source PDF missing for %s — skipping", paper_id)
+                    logger.exception("[glyph-repair] failed during rechunk (non-fatal)")
+                # Headings: levels from the PDF's outline, non-headings demoted —
+                # see extraction/heading_repair.py. Here as well as in the
+                # pipeline so a book already on disk is repaired by a re-chunk.
+                try:
+                    from app.extraction.heading_repair import repair_headings
+                    from app.services.book_outline import read_pdf_outline
+                    headings_report = repair_headings(chunks, read_pdf_outline(source_pdf)).as_dict()
+                except Exception:
+                    logger.exception("[heading-repair] failed during rechunk (non-fatal)")
+                # Only meaningful for the content_list.json path — MinerU never
+                # crops literal code/schema listings itself, so bbox_json is what
+                # crop_code_blocks needs, and only create_chunks_from_content_list
+                # (not the markdown fallback) stashes it (see chunker.py).
+                if content_list is not None:
+                    try:
+                        code_blocks_cropped = crop_code_blocks(
+                            chunks, source_pdf, content_list.parent / "images"
+                        )
+                    except Exception:
+                        logger.exception("[code-crop] failed during rechunk (non-fatal)")
+            else:
+                if source_pdf is None:
+                    logger.warning("[glyph-repair] source PDF missing for %s — skipping", paper_id)
 
         if (
             str(doc.get("detected_language") or "").strip().lower()

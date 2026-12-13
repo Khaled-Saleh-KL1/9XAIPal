@@ -88,6 +88,15 @@ class NotAdmitted(Exception):
 
 def register_exception_handlers(app: FastAPI) -> None:
     """Register all domain exception handlers."""
+    from app.services.original_pdfs import StorageUnavailable
+
+    @app.exception_handler(StorageUnavailable)
+    async def original_storage_handler(request: Request, exc: StorageUnavailable):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Paper storage is temporarily unavailable. Please try again.",
+                     "code": "PAPER_STORAGE_UNAVAILABLE"},
+        )
 
     @app.exception_handler(UploadAdmissionError)
     async def upload_admission_handler(request: Request, exc: UploadAdmissionError):
