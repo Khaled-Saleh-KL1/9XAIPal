@@ -39,10 +39,16 @@ def _run(tmp_path, scope, label):
         '  [ "$FAKE_LABEL" = MISSING ] && exit 1\n'
         '  echo "$FAKE_LABEL"; exit 0\n'
         "fi\n"
+        'if [ "$1" = compose ] && [ "$4" = ps ] && [ "$5" = -q ]; then\n'
+        '  printf "api-id\\nworker-id\\nlight-worker-id\\n"; exit 0\n'
+        "fi\n"
+        'if [ "$1" = inspect ] && [ "$2" = --format ]; then\n'
+        '  printf "running/healthy\\nrunning/healthy\\nrunning/healthy\\n"; exit 0\n'
+        "fi\n"
         "exit 0\n"
     )
     curl = bindir / "curl"
-    curl.write_text("#!/bin/sh\nexit 0\n")
+    curl.write_text('#!/bin/sh\nprintf \'{"status":"ok","database":"ok"}\\n\'\n')
     for f in (fake, curl):
         f.chmod(f.stat().st_mode | stat.S_IEXEC)
     expected = _expected_hash(backend)
