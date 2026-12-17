@@ -7,8 +7,8 @@ reading companion, and identifies Khaled as a 9XAI fellow at Al Hussein
 Technical University (HTU). The program description is grounded in
 [HTU's published explanation](https://htu.edu.jo/news/al-balbeisi-and-al-hinti-sign-mou-to-advance-the-use-of-artificial-intelligence-in-the-public-sector).
 
-The public copy also identifies Rami Alkarmi (Rami Al Karmi) as 9XAI's founder and
-leader and as the leader of Khaled's fellowship team. His short biography covers
+The public copy also identifies Rami Alkarmi (Rami Al Karmi) as 9XAI's leader
+and as the leader of Khaled's fellowship team. His short biography covers
 his innovation role at HTU and work in AI, entrepreneurship, fintech and digital
 learning, with links to [HTU's team page](https://www.htu.edu.jo/centers/digital-learning-center)
 and [his speaker biography](https://def.jo/speakers/rami-al-karmi/).

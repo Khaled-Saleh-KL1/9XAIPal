@@ -23,8 +23,8 @@
   fencing, progress heartbeats and a dead-letter queue support recovery. See
   [queue reliability](docs/runbooks/queue-reliability.md).
 - **Public discovery.** A crawlable About page, SEO metadata, JSON-LD, sitemaps and
-  AI-readable references explain the app, Khaled's fellowship, 9XAI and its founder
-  and leader, Rami Alkarmi. See [public discovery](docs/05-features/15-public-discovery.md).
+  AI-readable references explain the app, Khaled's fellowship, 9XAI and its
+  leader, Rami Alkarmi. See [public discovery](docs/05-features/15-public-discovery.md).
 
 [Release notes and current limitations](CHANGELOG.md#v3--arabic-document-routing).
 
@@ -39,11 +39,11 @@ questions with source citations, and keep notes alongside the material.
 A **paper** then reads as one continuous article. Highlight a passage, a figure, or an equation and ask about it: the answer arrives as a note in the margin, beside the thing it is about. A **book** keeps the chapter-by-chapter reader and its side chat.
 
 Created by [Khaled Saleh](https://portfolio.kl1.site/), an AI engineer based in
-Zarqa, Jordan, and a **9XAI fellow at Al Hussein Technical University (HTU)**.
+Amman, Jordan, and a **9XAI fellow at Al Hussein Technical University (HTU)**.
 9XAI connects young technical talent with government institutions to develop
 AI solutions for real public-sector challenges; see
 [HTU's program description](https://htu.edu.jo/news/al-balbeisi-and-al-hinti-sign-mou-to-advance-the-use-of-artificial-intelligence-in-the-public-sector).
-Our leader, **Rami Alkarmi (Rami Al Karmi)**, is the founder and leader of 9XAI.
+Our leader, **Rami Alkarmi (Rami Al Karmi)**, leads 9XAI.
 He serves as [HTU's President's Assistant for Innovation](https://www.htu.edu.jo/centers/digital-learning-center),
 with a background in AI, entrepreneurship, fintech and digital learning; see
 [his speaker biography](https://def.jo/speakers/rami-al-karmi/).

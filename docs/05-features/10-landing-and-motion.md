@@ -9,7 +9,7 @@
 ## 113. Landing page, welcome hash, and sign-in sheet
 
 **v3 additions.** The author biography explains Khaled's 9XAI fellowship, the program
-and its founder/leader Rami Alkarmi. Footer navigation links the generated public
+and its leader Rami Alkarmi. Footer navigation links the generated public
 About page. Shared facts also populate crawlable initial HTML and search/AI metadata;
 see [feature 122](15-public-discovery.md). The hero's **Get the app** action uses
 the PWA install flow in [feature 118](14-pwa.md).

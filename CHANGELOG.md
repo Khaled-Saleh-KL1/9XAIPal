@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Public profile text: the creator is based in Amman, and Rami Alkarmi is described as 9XAI's leader.
 - Arabic OCR stays inside Google's free limits: one request at a time, 5 a minute per key (`ARABIC_GEMINI_REQUESTS_PER_MINUTE`),
   rotating keys, no same-key retry on "high demand", and a key out for the day is skipped until it resets.
 - Optional `MODELGATEWAY_PRO_API_KEY` for handwritten pages.
@@ -80,7 +81,7 @@ source at `d73d5e9`; the release synchronizes API and package version metadata.
 - Upload reservations and identity, execution fencing, progress observation, durable
   failed-job records, retry tooling and optional owner alerts.
 - Public discovery metadata and static About content identifying Khaled Saleh, his 9XAI
-  fellowship, the program at HTU, and its founder and leader, Rami Alkarmi.
+  fellowship, the program at HTU, and its leader, Rami Alkarmi.
 
 ### Current limits and configuration
 
