@@ -59,7 +59,7 @@ vi.mock('./api', () => ({
   },
 }));
 
-import { App } from './App';
+import { App, preloadScreens } from './App';
 
 const renderApp = () => render(<MotionRoot><App /></MotionRoot>);
 
@@ -153,7 +153,9 @@ describe('App gate', () => {
     expect(screen.getByText('LIBRARY')).toBeInTheDocument();
   });
 
-  it('replaces the library with the desk synchronously on route change', () => {
+  it('replaces the library with the desk synchronously on route change', async () => {
+    // Fetched ahead, as the app does shortly after sign-in.
+    await preloadScreens();
     authState.user = { id: 'u', email: 'a@b.co' };
     renderApp();
     expect(screen.getByText('LIBRARY')).toBeInTheDocument();
