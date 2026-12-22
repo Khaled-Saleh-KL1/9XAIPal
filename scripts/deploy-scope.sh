@@ -14,10 +14,8 @@
 # deploy-once.sh. Without this, every merge — a README fix included — ran
 # `npm ci`, a Vite build, `docker compose up -d --build` and an API
 # container recreate: five and a half minutes and a short API outage to
-# ship a paragraph of Markdown. CI already skips the backend and frontend
-# jobs when their trees are untouched (ci.yml's "detect changes"); this is
-# the deploy-side twin of that, and it must agree with it on what "the
-# backend" and "the frontend" are.
+# ship a paragraph of Markdown. The rules below say what counts as "the
+# backend" and "the frontend".
 #
 # ⚠ What counts as backend is everything the api/worker IMAGES or their
 # runtime config are built from, not only backend/app: pyproject + uv.lock

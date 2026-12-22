@@ -67,7 +67,7 @@ autoheal container: watches every labeled container's healthcheck, restarts on "
 Docker daemon (enabled at boot) + restart:unless-stopped on every service
   → survives a VPS reboot, a container crash, AND a container hang (see §4)
 
-Self-hosted GitHub Actions runner: lives on this same box, deploys on every push to main
+Self-hosted GitHub Actions runner: lives on this same box, deploys when the Deploy workflow is started
 ```
 
 Same-origin is a deliberate simplification, not an accident: `CORS_ORIGINS` stays empty in
@@ -295,17 +295,10 @@ workflow. `permissions: contents: read` is the workflow's entire GitHub-side per
 (plus `deployments: write`, purely cosmetic, it's what lets the job show up as a tracked GitHub
 Deployment with a status and a URL on the repo homepage).
 
-**Trigger: gated on CI actually passing, not the raw push.** `deploy.yml` and `.github/workflows/
-ci.yml` used to be two independent workflows both triggered by `push: main` with no ordering
-between them, so a push that failed CI would still deploy, and since this repo's branch protection
-has `enforce_admins: false`, a direct push bypassing a PR entirely would deploy with zero
-verification. `deploy.yml` now triggers on `workflow_run` for CI's completion, gated on
-`conclusion == 'success'`: a deploy can only happen once CI's own run for that exact commit has
-actually passed, regardless of how the commit reached `main`. Every commit reference in the
-workflow uses `github.event.workflow_run.head_sha`, not `github.sha`: for a `workflow_run`-
-triggered job, `github.sha` resolves to the default branch's current tip, which is only guaranteed
-to match the validated commit if nothing else pushed in the gap between CI finishing and this job
-starting.
+**Trigger: by hand, gated on CI.** Merging deploys nothing. Start the deploy from the Actions tab
+(or `gh workflow run deploy.yml`) on `main`. `deploy.yml` first calls `ci.yml` for that exact
+commit and deploys only when it passes, so a commit that reached `main` without checks (this
+repo's branch protection has `enforce_admins: false`) is still verified before it goes live.
 
 ⚠ **`actions/checkout` unconditionally deletes and recreates its target directory on every run**:
 `clean: false` only skips an *additional* git-clean on top of that, it does not prevent the
@@ -337,8 +330,7 @@ short API outage to ship a README fix. `scripts/deploy-scope.sh` now diffs the r
 confirmed, nothing built or restarted), `frontend` (Vite build only; no container touched),
 `backend` (api + both Celery workers rebuilt and restarted; the SPA untouched), `both`, or `full` (the
 first deploy, or no diffable sha — and always the rollback path, since the failed attempt may have
-rebuilt any subset). The rules mirror `ci.yml`'s "detect changes" filters, with two deliberate
-differences: `backend/` means everything the images and their runtime config are built from
+rebuilt any subset). Two rules are worth knowing: `backend/` means everything the images and their runtime config are built from
 (`pyproject.toml`, `uv.lock`, the Dockerfiles, `docker/`, the compose file, the deploy scripts
 themselves), not only `backend/app`; and `backend/nginx/` counts as *nothing*, because the host's
 nginx config is installed by hand — a change there produces a `::notice::` in the run instead.

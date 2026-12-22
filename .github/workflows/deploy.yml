@@ -1,23 +1,16 @@
 name: Deploy
 
-# Runs on the self-hosted runner living on the production box itself — but
-# only once the CI workflow has actually finished successfully on main, not
-# on the raw push itself. Those used to be two independent workflows
-# triggered by the same `push: main` event with no ordering between them: a
-# push that failed CI would still deploy, and (since branch protection here
-# has `enforce_admins: false`) a direct push bypassing a PR entirely would
-# deploy with zero verification. workflow_run closes both: this only fires
-# after CI's own run for that exact commit reports success, regardless of
-# how the commit reached main.
+# Runs on the self-hosted runner living on the production box itself. Started by
+# hand only (Actions tab, or `gh workflow run deploy.yml`), and only from main.
+# It runs CI for the exact commit first and deploys only when that passes, so a
+# commit that reached main without checks (branch protection here has
+# `enforce_admins: false`) is still verified before it goes live.
 #
 # There is exactly one deploy target, so runs queue instead of overlapping
 # (cancel-in-progress: false — never kill a deploy that's already rebuilding
 # containers mid-flight).
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: deploy-production
@@ -44,18 +37,15 @@ env:
   DEPLOY_DIR: /home/kl1/apps/9xaipal
 
 jobs:
+  ci:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
   deploy:
     name: deploy
+    needs: ci
+    if: github.ref == 'refs/heads/main'
     runs-on: self-hosted
-    # workflow_run fires on every CI completion regardless of outcome — the
-    # `branches:` filter above already narrows this to CI runs on main, but
-    # says nothing about whether CI actually passed. Both checks matter:
-    # conclusion catches a failed/cancelled CI run, event catches the
-    # (should be impossible, but cheap to rule out explicitly) case of some
-    # other trigger producing a run whose head_branch happens to read "main".
-    if: |
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push'
     # Turns this job into a tracked GitHub Deployment: shows "in progress"
     # the moment it starts, then success/failure when it finishes, on the
     # repo homepage's Environments widget, on this commit, and on the PR
@@ -65,41 +55,32 @@ jobs:
       name: production
       url: https://9xaipal.kl1.site
     steps:
-      # ref: pins this checkout to the EXACT commit CI just validated — the
-      # default for a workflow_run-triggered job is the default branch's
-      # CURRENT tip, which is only guaranteed to match if no other push
-      # landed in the (usually short, but not zero) gap between CI finishing
-      # and this job starting. Every other `github.sha` in this file below
-      # would have the same problem, so this workflow uses
-      # `github.event.workflow_run.head_sha` throughout instead.
-      #
-      # fetch-depth: 0 (full history, not just this commit) is what makes
-      # the rollback step below possible — it needs to `git worktree add` an
-      # EARLIER commit than this one, which a shallow clone wouldn't have.
+      # ref: the exact commit CI just checked. fetch-depth: 0 (full history) is
+      # what makes the rollback step below possible — it needs to
+      # `git worktree add` an EARLIER commit than this one.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       # Decided BEFORE the sync overwrites anything: the diff is between the
       # commit that is running (.last-good-sha, recorded by the last deploy
       # that passed its health check) and the one CI just validated. A
       # README merge comes out `none`; a frontend-only change never
-      # restarts a container. See scripts/deploy-scope.sh for the rules —
-      # they mirror ci.yml's "detect changes" filters on purpose.
+      # restarts a container. See scripts/deploy-scope.sh for the rules.
       - name: Decide what this deploy has to rebuild
         id: scope
         run: |
           DEPLOYED=$(cat "$DEPLOY_DIR/.last-good-sha" 2>/dev/null || true)
-          SCOPE=$(bash scripts/deploy-scope.sh "$DEPLOYED" "${{ github.event.workflow_run.head_sha }}")
-          echo "Running: ${DEPLOYED:-<none>} → new: ${{ github.event.workflow_run.head_sha }} → scope: $SCOPE"
+          SCOPE=$(bash scripts/deploy-scope.sh "$DEPLOYED" "${{ github.sha }}")
+          echo "Running: ${DEPLOYED:-<none>} → new: ${{ github.sha }} → scope: $SCOPE"
           echo "scope=$SCOPE" >> "$GITHUB_OUTPUT"
           # The host's nginx config is installed by hand (sudo) — nothing
           # here can apply a change to it, so say so where it will be seen.
-          if [ -n "$DEPLOYED" ] && ! git diff --quiet "$DEPLOYED" "${{ github.event.workflow_run.head_sha }}" -- backend/nginx; then
+          if [ -n "$DEPLOYED" ] && ! git diff --quiet "$DEPLOYED" "${{ github.sha }}" -- backend/nginx; then
             echo "::notice::backend/nginx/ changed in this deploy. The host's /etc/nginx/sites-enabled/9xaipal.conf is installed by hand and was NOT updated — diff it against backend/nginx/9xaipal.conf and reload nginx with sudo."
           fi
-          if [ -n "$DEPLOYED" ] && ! git diff --quiet "$DEPLOYED" "${{ github.event.workflow_run.head_sha }}" -- backend/host; then
+          if [ -n "$DEPLOYED" ] && ! git diff --quiet "$DEPLOYED" "${{ github.sha }}" -- backend/host; then
             echo "::notice::backend/host/ changed in this deploy. Those files (cron jobs, disk watchdog, daemon.json) are installed by hand and were NOT updated — see backend/host/README.md."
           fi
 
@@ -134,7 +115,7 @@ jobs:
       # from the rsync above, so it survives every future sync untouched.
       - name: Record this commit as the last known-good deploy
         if: success()
-        run: echo "${{ github.event.workflow_run.head_sha }}" > "$DEPLOY_DIR/.last-good-sha"
+        run: echo "${{ github.sha }}" > "$DEPLOY_DIR/.last-good-sha"
 
       # The deploy above passed CI, built cleanly, and still failed its own
       # health check at runtime — the OLD, working containers are already
@@ -149,11 +130,11 @@ jobs:
         if: failure() && steps.deploy.outcome == 'failure'
         run: |
           if [ ! -f "$DEPLOY_DIR/.last-good-sha" ]; then
-            echo "::error::Deploy of ${{ github.event.workflow_run.head_sha }} failed and there is no previous known-good deploy recorded — nothing to roll back to. This is likely the first deploy under this workflow; manual intervention is required."
+            echo "::error::Deploy of ${{ github.sha }} failed and there is no previous known-good deploy recorded — nothing to roll back to. This is likely the first deploy under this workflow; manual intervention is required."
             exit 0
           fi
           GOOD_SHA=$(cat "$DEPLOY_DIR/.last-good-sha")
-          echo "::warning::Deploy of ${{ github.event.workflow_run.head_sha }} failed its health check. Rolling back to last known-good commit $GOOD_SHA."
+          echo "::warning::Deploy of ${{ github.sha }} failed its health check. Rolling back to last known-good commit $GOOD_SHA."
 
           # The helper must run from the new tree: the old revision may not
           # know about the light service or the ingest queue. Fail closed if
@@ -191,7 +172,7 @@ jobs:
           # subset of the stack, so the restored tree has to be rebuilt in
           # every area to be known-good again.
           if DEPLOY_SCOPE=full bash "$DEPLOY_DIR/scripts/deploy-once.sh"; then
-            echo "::notice::Rollback to $GOOD_SHA restored service. ${{ github.event.workflow_run.head_sha }} is still broken and needs a fix — the site is running the last good version in the meantime."
+            echo "::notice::Rollback to $GOOD_SHA restored service. ${{ github.sha }} is still broken and needs a fix — the site is running the last good version in the meantime."
           else
             echo "::error::Rollback to $GOOD_SHA ALSO failed its health check. The box needs manual attention now — this is no longer just a bad commit."
             exit 1
