@@ -27,11 +27,9 @@ The backend suite covers focused API, extraction, retrieval, chat, Arabic OCR, q
 
 The frontend has Vitest component and behavior tests, including landing/reduced-motion, motion primitives, PDF selection, reasoning rows, and cover refresh. Examples: [LandingView.test.tsx](../../frontend/src/views/LandingView.test.tsx), [motion.test.tsx](../../frontend/src/motion/motion.test.tsx), [pdfFiles.test.ts](../../frontend/src/lib/pdfFiles.test.ts), [AgentTrail.test.tsx](../../frontend/src/views/AgentTrail.test.tsx), and [PaperCover.test.tsx](../../frontend/src/views/PaperCover.test.tsx).
 
-The CI workflow runs backend pytest and the frontend TypeScript check/build when their
-paths change. It does not run Vitest, browser end-to-end tests, or Markdown/link checks.
-Root Markdown and `docs/**` changes alone skip those jobs, but Markdown under
-`backend/**` or `frontend/**` matches the corresponding application path filter and
-does run that job. See [the CI workflow](../../.github/workflows/ci.yml). The full ask
+The CI workflow runs backend pytest and the frontend TypeScript check/build. It is started
+by hand (see [the CI workflow](../../.github/workflows/ci.yml)) and does not run Vitest,
+browser end-to-end tests, or Markdown/link checks. The full ask
 route through tools, persistence and final response is not covered by one end-to-end
 test; `test_context_router.py` remains a placeholder.
 

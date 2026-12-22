@@ -77,13 +77,12 @@ created months ago, without a migration history to keep in step.
 
 ---
 
-## 104. CI and automatic deploy with rollback
+## 104. CI and deploy with rollback
 
-**What it does.** CI runs on every PR and push to main. A change detector selects the backend
-suite or frontend TypeScript check/build when those paths change. Root Markdown and `docs/**`
-alone skip those jobs; Markdown inside `backend/**` or `frontend/**` still matches its
-application filter. A merge to main deploys to the box only after the CI workflow
-succeeds for that commit, and a deploy whose health check fails rolls back to the last good commit automatically.
+**What it does.** Nothing runs by itself: CI and the deploy are started by hand from the Actions
+tab or with `gh workflow run`. CI runs the backend suite and the frontend TypeScript check/build;
+run it on a pull request's branch before merging. The deploy runs from `main`, repeats CI for that
+commit, and a deploy whose health check fails rolls back to the last good commit automatically.
 
 **Where.** [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml),
 [`deploy.yml`](../../.github/workflows/deploy.yml), [`scripts/deploy-once.sh`](../../scripts/deploy-once.sh),
