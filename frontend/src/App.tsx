@@ -5,18 +5,27 @@ import type { Route, LibraryLayout, UploadingFile } from './types';
 import type { Paper } from './types';
 import { LibraryView } from './views/LibraryView';
 import { ProcessingOverlay } from './views/ProcessingOverlay';
-import { ReadingView } from './views/ReadingView';
 import { RawFilesPanel } from './views/RawFilesPanel';
-import { DeskView } from './views/DeskView';
 import { AuthPage } from './views/auth/AuthPage';
 import { finishAuth, goAuth, parseAuthHash, useAuthHash } from './lib/authRoute';
 import { LandingView } from './views/LandingView';
 import { WaitingRoomView } from './views/WaitingRoomView';
 import { useAuth } from './contexts/AuthContext';
 import { PageTransition, Pressable, Sheet } from './motion';
+import { LazyScreen, preloadable } from './components/lazyScreen';
 import { playful, reducedMotionFade } from './motion/springs';
 import { isWelcomeHash, useWelcomeRoute } from './lib/welcomeRoute';
 import { isPdfFile, pickFirstPdf } from './lib/pdfFiles';
+
+// The reading and desk screens carry the Markdown and KaTeX renderer, so they
+// are fetched when needed, and ahead of time once someone is signed in.
+const ReadingView = preloadable(() => import('./views/ReadingView').then((m) => m.ReadingView));
+const DeskView = preloadable(() => import('./views/DeskView').then((m) => m.DeskView));
+
+/** Fetch the screens a signed-in reader is likely to open next. */
+export function preloadScreens(): Promise<unknown> {
+  return Promise.all([ReadingView.preload(), DeskView.preload()]);
+}
 
 // react-pdf (pdf.js) is by far the heaviest dependency. Loading it lazily
 // keeps it out of the initial bundle so the library/reading views appear
@@ -689,6 +698,14 @@ export function App() {
     : !admitted
     ? 'waiting'
     : pageTransitionKey;
+  const signedIn = !!user;
+  useEffect(() => {
+    if (!signedIn) return;
+    // A failed fetch is retried when the screen is opened.
+    const timer = window.setTimeout(() => { preloadScreens().catch(() => {}); }, 500);
+    return () => window.clearTimeout(timer);
+  }, [signedIn]);
+
   const prevScreenKey = useRef<string | null>(null);
   useEffect(() => {
     if (prevScreenKey.current !== null && screenKey !== null && prevScreenKey.current !== screenKey) {
@@ -730,34 +747,38 @@ export function App() {
       )}
 
       {route === 'reading' && activePaper && (
-        <ReadingView
-          paper={activePaper}
-          paperId={activePaperId || activePaper.id}
-          jumpToSequence={jumpTo}
-          onJumped={() => setJumpTo(null)}
-          onOpenDesk={openDesk}
-          onBack={() => setRoute('library')}
-          jumpToAnchor={readingAnchor}
-          onJumpedAnchor={() => setReadingAnchor(null)}
-          onOpenPaper={openPaperById}
-          onOpenRaw={(meta, page, anchors) => {
-            navGenRef.current++; // commits now; outranks any fetch still in flight
-            setPdfInitialPage(page);
-            setRawAnchors(anchors);
-            setViewingPdf(meta);
-            setRoute('pdf-viewer');
-          }}
-        />
+        <LazyScreen>
+          <ReadingView
+            paper={activePaper}
+            paperId={activePaperId || activePaper.id}
+            jumpToSequence={jumpTo}
+            onJumped={() => setJumpTo(null)}
+            onOpenDesk={openDesk}
+            onBack={() => setRoute('library')}
+            jumpToAnchor={readingAnchor}
+            onJumpedAnchor={() => setReadingAnchor(null)}
+            onOpenPaper={openPaperById}
+            onOpenRaw={(meta, page, anchors) => {
+              navGenRef.current++; // commits now; outranks any fetch still in flight
+              setPdfInitialPage(page);
+              setRawAnchors(anchors);
+              setViewingPdf(meta);
+              setRoute('pdf-viewer');
+            }}
+          />
+        </LazyScreen>
       )}
 
       {route === 'desk' && (
-        <DeskView
-          initialScope={deskScope}
-          page={deskPage}
-          onPageChange={setDeskPage}
-          onBack={() => setRoute('library')}
-          onOpenPaper={openPaperById}
-        />
+        <LazyScreen>
+          <DeskView
+            initialScope={deskScope}
+            page={deskPage}
+            onPageChange={setDeskPage}
+            onBack={() => setRoute('library')}
+            onOpenPaper={openPaperById}
+          />
+        </LazyScreen>
       )}
 
       {route === 'pdf-viewer' && viewingPdf && (

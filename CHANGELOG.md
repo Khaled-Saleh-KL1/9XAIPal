@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Faster first visit: the reading and desk screens, with the Markdown and KaTeX renderer, are fetched only for
+  signed-in readers, and the font stylesheet no longer waits for the app's own. On a simulated phone the landing
+  page went from 668 KB to 420 KB and from about 1.1 s to 0.6 s to load.
 - Public profile text: the creator is based in Amman, and Rami Alkarmi is described as 9XAI's leader.
 - Arabic OCR stays inside Google's free limits: one request at a time, 5 a minute per key (`ARABIC_GEMINI_REQUESTS_PER_MINUTE`),
   rotating keys, no same-key retry on "high demand", and a key out for the day is skipped until it resets.
