@@ -204,8 +204,12 @@ def take(pdf_path: Path, out_dir: Path, first: int, last: int, read: Callable[[P
             numbers = range(first, min(last + 1, document.page_count))
             sizes = [(document[n].rect.width, document[n].rect.height) for n in numbers]
             covered, art = _covered(out_dir, entries, sizes)
+            # A page that was read but gives no box does not say where MinerU looked: reading it again would double it.
+            read_pages = {e["page_idx"] for e in entries if isinstance(e.get("page_idx"), int)}
             pieces = []
             for offset, number in enumerate(numbers):
+                if offset in read_pages and offset not in covered:
+                    continue
                 page = document[number]
                 # Text comes back in the unturned page's space; the reader's boxes are on the page as shown.
                 words = [(fitz.Rect(w[:4]) * page.rotation_matrix, w[4]) for w in page.get_text("words")]

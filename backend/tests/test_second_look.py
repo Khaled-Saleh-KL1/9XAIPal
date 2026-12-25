@@ -114,6 +114,14 @@ def test_pages_of_a_later_batch_and_a_turned_page(tmp_path):
     assert 240 < x0 < 252 and x1 - x0 > y1 - y0        # where it shows on the turned page
 
 
+def test_a_reading_without_boxes_is_not_read_again(tmp_path):
+    pdf = page_pdf(tmp_path / "p.pdf", (200, 100, "Northwind Fasteners Ltd", 0))
+    content = reading(tmp_path / "out", [{"type": "text", "text": "Purchase Order", "page_idx": 0}])
+    reader = Reader()
+    assert second_look.take(pdf, tmp_path / "out", 0, 0, reader) == 0 and reader.calls == 0
+    assert texts(content) == ["Purchase Order"]
+
+
 def test_a_failed_second_look_leaves_the_reading_alone(tmp_path):
     pdf = page_pdf(tmp_path / "p.pdf", (200, 100, "Northwind Fasteners Ltd", 0))
     content = reading(tmp_path / "out", [TITLE])
