@@ -167,3 +167,5 @@ for routing, ingest limits, startup recovery and migration caveats.
 2026-12-08  Changed: Arabic OCR asks the direct Google keys first and ModelGateway second.  Because: when the gateway answered it was slower than Google, and its marketplace sellers failed often enough to add about a minute to an upload. Accepted: free Google quota is used sooner.
 
 2026-12-08  Chose: pace direct Gemini OCR at 5 requests a minute per key, one request at a time.  Because: that is the free gemini-4-hydrogen limit measured on production, and busy 503 replies count against it. Accepted: a very long Arabic book waits between requests rather than hitting the limit.
+
+2026-12-25  Chose: read again the spots MinerU skipped, found by the PDF's text layer, instead of lowering the layout cut-off in the shared server.  Because: that is a patch inside the library, needs the shared server rebuilt and restarted, and changes every page; this costs one short run only when something was skipped.

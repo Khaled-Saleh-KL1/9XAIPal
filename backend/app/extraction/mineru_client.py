@@ -35,6 +35,7 @@ import fitz  # PyMuPDF (only used by the degraded fallback)
 import httpx
 
 from app.core import tracing
+from app.extraction import second_look
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.paths import extracted_dir, logs_dir
@@ -160,6 +161,13 @@ def extract_pdf_sync(
             logger.warning("Shared MinerU server failed; retrying locally with its own server")
             server_url, server_proc, server_log_path, server_output_root = _start_mineru_api_server(env)
             _run_mineru_cli(binary, pdf_path, out_dir, server_url, env, page_range)
+        # MinerU drops some short pieces of text altogether; read those again (second_look.py, best effort).
+        first, last = page_range if page_range else (0, sys.maxsize - 1)
+        added = second_look.take(
+            pdf_path, out_dir, first, last,
+            lambda sheets, folder: _run_mineru_cli(binary, sheets, folder, server_url, env, None))
+        if added:
+            logger.info(f"MinerU second look: {added} skipped pieces of text read")
 
     try:
         if len(batches) <= 1:
