@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Short pieces of text that MinerU's layout step left out altogether (mostly in forms and letters) are now read again
+  from the page picture. Papers that were already extracted keep their old reading.
 - Faster first visit: the reading and desk screens, with the Markdown and KaTeX renderer, are fetched only for
   signed-in readers, and the font stylesheet no longer waits for the app's own. On a simulated phone the landing
   page went from 668 KB to 420 KB and from about 1.1 s to 0.6 s to load.

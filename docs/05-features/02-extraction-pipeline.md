@@ -47,6 +47,14 @@ that shared server via `--api-url` instead of a per-extraction `mineru-api` subp
 unhealthy server at start, or a failure mid-document, falls back to the local subprocess.
 Empty or unset keeps the old behaviour.
 
+**Second look.** MinerU's layout step draws no box round some short pieces of text standing on their
+own, and it reads only inside boxes, so they are lost. After each run,
+[`extraction/second_look.py`](../../backend/app/extraction/second_look.py) finds words of the PDF's
+text layer outside every box, cuts those spots from the page picture, has MinerU read them and puts
+them into `content_list.json` (not into the markdown). The text layer only says where to look. Left
+alone: text next to a figure, bare numbers, non-Latin scripts, scanned pages (no text layer). It costs
+one more short run only when something was skipped, and a failure keeps the first reading.
+
 **Why.** MinerU gives *real page numbers and a real type per block* — far better than sniffing the
 rendered markdown with regexes. The page number is what makes citation chips say "p. 8" and what
 lets the PDF viewer and structured reader stay in step.
