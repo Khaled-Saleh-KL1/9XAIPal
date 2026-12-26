@@ -46,8 +46,10 @@ ProgressCallback = Callable[[int, int], None]
 _GEMINI_PROVIDER = "gemini_arabic_flash"
 _GEMINI_PRO_PROVIDER = "gemini_arabic_pro"
 _GEMINI_GATEWAY_PROVIDER = "modelgateway_gemini"
+_DEEPSEEK_PROVIDER = "deepseek_arabic"
+# The page readers that come before Gemma.
 _GEMINI_PROVIDERS = frozenset(
-    {_GEMINI_PROVIDER, _GEMINI_PRO_PROVIDER, _GEMINI_GATEWAY_PROVIDER}
+    {_GEMINI_PROVIDER, _GEMINI_PRO_PROVIDER, _GEMINI_GATEWAY_PROVIDER, _DEEPSEEK_PROVIDER}
 )
 _GEMMA_PROVIDER = "gemma4_arabic_fallback"
 _HYBRID_EXTRACTOR = "gemini_gemma_arabic_hybrid"
@@ -553,6 +555,8 @@ def _extractor_from_pages(
         _GEMINI_PROVIDERS | {_GEMMA_PROVIDER, _PDF_TEXT_LAYER_PROVIDER}
     ):
         return _PDF_TEXT_LAYER_HYBRID_EXTRACTOR
+    if _DEEPSEEK_PROVIDER in providers and providers <= _GEMINI_PROVIDERS:
+        return _DEEPSEEK_PROVIDER
     if providers and providers <= _GEMINI_PROVIDERS:
         return _GEMINI_PRO_PROVIDER if writing_style == "handwritten" else _GEMINI_PROVIDER
     if providers == {_GEMMA_PROVIDER}:

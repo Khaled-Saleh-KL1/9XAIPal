@@ -99,6 +99,14 @@ dispatch failure returns 503 with `arabic_confirmation_dispatch_failed`.
 
 ## Provider order, recovery and repair
 
+With `DEEPSEEK_API_KEY` set, DeepSeek (`ARABIC_DEEPSEEK_MODEL` at
+`ARABIC_DEEPSEEK_BASE_URL`) reads printed and handwritten Arabic pages first, one
+page per request, and receives the page pictures. A failed, late, cut-off or
+unmarked answer sends that whole batch down the chain below. A rejected key, or two
+failed batches in a row, ends the DeepSeek attempts for that document. A whole batch
+gets one Gemini request timeout, and each page the Gemma output-token limit.
+Without the key, nothing is sent to DeepSeek.
+
 Requests go out one at a time per provider. Each direct Google key is held to
 `ARABIC_GEMINI_REQUESTS_PER_MINUTE` (5, the free `gemini-4-hydrogen` limit; a "high
 demand" 503 counts against it, so the client moves to the next key instead of
