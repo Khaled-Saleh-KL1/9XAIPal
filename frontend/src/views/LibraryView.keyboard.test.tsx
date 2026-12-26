@@ -152,4 +152,12 @@ describe('LibraryView keyboard', () => {
       expect(active.querySelector('.paper-row-title')?.textContent).toBe(titles[expected]);
     });
   });
+
+  it.each(['{Control>}k{/Control}', '{Meta>}k{/Meta}'])('%s goes to the search box, as the hint says', async (chord) => {
+    mocks.listPapers.mockResolvedValue([meta('alpha', 'Alpha paper')]);
+    renderLibrary();
+    await screen.findByText('Alpha paper');
+    await userEvent.keyboard(chord);
+    expect(document.activeElement).toBe(screen.getByPlaceholderText(/Search by title/));
+  });
 });

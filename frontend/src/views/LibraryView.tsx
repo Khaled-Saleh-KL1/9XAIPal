@@ -108,6 +108,17 @@ export function LibraryView({ onOpenPaper, onUpload, onOpenRawFiles, onOpenDesk,
   const mainRef = useRef<HTMLElement>(null);
   useScreenRegion('library', mainRef);
   const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const toSearch = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener('keydown', toSearch);
+    return () => window.removeEventListener('keydown', toSearch);
+  }, []);
   const [sort, setSort] = useState<SortKey>('recent');
   // Which doc_kind chips are active. Empty = no filter, show everything —
   // filters are additive constraints, so "none selected" reads as
@@ -668,6 +679,7 @@ export function LibraryView({ onOpenPaper, onUpload, onOpenRawFiles, onOpenDesk,
                 style={{ color: 'var(--muted)' }}
               />
               <input
+                ref={searchRef}
                 dir="auto"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
