@@ -5,6 +5,7 @@ from starlette.responses import JSONResponse
 
 from app.api.errors import (UploadAdmissionError,TooManyQueuedJobs,InsufficientStorage,
                             NotAdmitted,UPLOAD_ADMISSION_MESSAGES)
+from app.core import quota
 from app.core.config import settings
 
 
@@ -15,6 +16,8 @@ async def admit_scope(scope):
     await check_broker()  # Auth's Redis dependency can fail before user resolution.
     async with async_session_factory() as db:
         user = await get_current_user(Request(scope), db)
+        if await quota.exhausted('imports', user['id']):     # before up to 300 MB is taken in
+            raise UploadAdmissionError('daily_limit', 429, quota.seconds_to_midnight())
         token = await reserve_upload(db,user['id'],is_url=scope['path'].endswith('/import-url'), idem_key=Request(scope).headers.get('Idempotency-Key'))
         scope.setdefault('state', {})['upload_reservation'] = token
         return token

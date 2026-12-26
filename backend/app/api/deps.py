@@ -192,9 +192,6 @@ async def ask_slot(user_id) -> AsyncIterator[None]:
                 503, "The AI is busy right now. Please try again in a moment.", 10
             ) from None
         try:
-            # Counted only once the answer is really going to be written.
-            if not await quota.take("ai", uid):
-                raise AskBusy(429, quota.DETAIL["ai"], quota.seconds_to_midnight())
             yield
         finally:
             _ask_semaphore.release()
@@ -204,6 +201,16 @@ async def ask_slot(user_id) -> AsyncIterator[None]:
             _user_inflight[uid] = left
         else:
             _user_inflight.pop(uid, None)
+
+
+@asynccontextmanager
+async def ai_slot(user_id) -> AsyncIterator[None]:
+    """A slot for an answer that is about to be written, counted against the day's AI limit. Enter it only after the
+    question's target is known to exist."""
+    async with ask_slot(user_id):
+        if not await quota.take("ai", str(user_id)):
+            raise AskBusy(429, quota.DETAIL["ai"], quota.seconds_to_midnight())
+        yield
 
 
 async def get_ask_limiter(

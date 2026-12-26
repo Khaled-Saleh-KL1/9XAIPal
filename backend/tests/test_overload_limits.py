@@ -1,4 +1,5 @@
 """Limits that stop crafted or abusive input. Every input here is small."""
+import asyncio
 import gzip
 from contextlib import nullcontext
 from uuid import uuid4
@@ -8,6 +9,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import ValidationError
+from sqlalchemy import text
 
 from app.core import quota
 from app.core.body_limit import BodyLimitMiddleware
@@ -50,7 +52,7 @@ def test_the_app_installs_the_body_limit():
 
 async def test_daily_quota_counts_per_user_and_in_total(monkeypatch):
     monkeypatch.setattr(settings, "ai_daily_per_user", 2)
-    monkeypatch.setattr(settings, "ai_daily_total", 3)
+    monkeypatch.setattr(settings, "ai_daily_total", 4)         # three of them open to new accounts
     one, two = uuid4(), uuid4()
     await quota.spend("ai", one)
     await quota.spend("ai", one)
@@ -63,14 +65,17 @@ async def test_daily_quota_counts_per_user_and_in_total(monkeypatch):
 
 
 async def test_an_ai_answer_over_the_daily_limit_is_refused(monkeypatch):
-    from app.api.deps import AskBusy, ask_slot
+    from app.api.deps import AskBusy, ai_slot, ask_slot
 
     monkeypatch.setattr(settings, "ai_daily_per_user", 1)
     user = uuid4()
-    async with ask_slot(user):
+    for _ in range(3):
+        async with ask_slot(user):        # holding a slot alone costs nothing
+            pass
+    async with ai_slot(user):
         pass
     with pytest.raises(AskBusy):
-        async with ask_slot(user):
+        async with ai_slot(user):
             pass
 
 
@@ -232,3 +237,190 @@ async def test_new_extraction_jobs_stop_at_the_daily_limit(db_session, monkeypat
     with pytest.raises(UploadAdmissionError) as refused:
         await create_ingestion_job(db_session, documents[1])
     assert refused.value.code == "daily_limit"
+
+
+# ── charged once, only for real work, and never all of it to new accounts ────
+
+@pytest.fixture
+async def client():
+    from app.main import app
+
+    async for key in get_redis().scan_iter("authrl:*"):   # these tests sign up more often than a sender may
+        await get_redis().delete(key)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client
+
+
+async def signed_in(client, db_session):
+    email = f"{uuid4()}@example.com"
+    answer = await client.post("/api/v1/auth/signup", json={"email": email, "password": "correct horse battery"})
+    assert answer.status_code == 201
+    return (await db_session.execute(text("SELECT id FROM users WHERE email=:e"), {"e": email})).scalar_one()
+
+
+async def used(kind):
+    keys, _ = quota.keys_and_limits(kind, "x")
+    return int(await get_redis().get(keys[1]) or 0)
+
+
+async def a_paper(db_session, user_id, status="complete"):
+    paper = uuid4()
+    await db_session.execute(text(
+        "INSERT INTO documents (id, user_id, filename, original_filename, status, page_count) "
+        "VALUES (:id, :u, :f, :f, :s, 42)"), {"id": paper, "u": user_id, "f": f"{paper}.pdf", "s": status})
+    await db_session.commit()
+    return paper
+
+
+async def test_part_of_the_total_is_kept_for_accounts_that_are_not_new(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "ai_daily_total", 3)
+    old = uuid4()
+    await db_session.execute(text(
+        "INSERT INTO users (id, email, password_hash, created_at) VALUES (:i, :e, 'x', now() - interval '30 days')"),
+        {"i": old, "e": f"{old}@example.com"})
+    await db_session.commit()
+    await quota.spend("ai", uuid4())
+    await quota.spend("ai", uuid4())
+    with pytest.raises(HTTPException):
+        await quota.spend("ai", uuid4())
+    await quota.spend("ai", old)
+
+
+async def test_a_question_about_no_paper_costs_nothing(client, db_session):
+    await signed_in(client, db_session)
+    for route in ("ask", "ask/stream"):
+        answer = await client.post(f"/api/v1/papers/{uuid4()}/{route}", json={"query": "why?"})
+        assert answer.status_code == 404
+    assert await used("ai") == 0
+
+
+async def test_rechunk_is_charged_before_anything_is_destroyed(client, db_session, monkeypatch, tmp_path):
+    from app.api.v1.endpoints import documents
+
+    paper = await a_paper(db_session, await signed_in(client, db_session))
+    monkeypatch.setattr(documents, "extracted_dir", lambda: tmp_path)
+    assert (await client.post(f"/api/v1/papers/{paper}/rechunk")).status_code == 409
+    assert await used("ai") == 0                    # nothing to rebuild from, nothing charged
+    (tmp_path / str(paper)).mkdir()
+    monkeypatch.setattr(settings, "ai_daily_per_user", 1)
+    await quota.spend("ai", "someone-else")
+    monkeypatch.setattr(settings, "ai_daily_total", 1)
+    for _ in range(2):                              # the second answer shows the mark was let go
+        answer = await client.post(f"/api/v1/papers/{paper}/rechunk")
+        assert "daily limit" in answer.json()["detail"]
+
+
+async def test_a_forced_summary_run_is_not_swallowed_by_an_earlier_plain_one(client, db_session, monkeypatch):
+    from app.api.v1.endpoints import documents
+
+    paper = await a_paper(db_session, await signed_in(client, db_session))
+    sent = []
+    monkeypatch.setattr(documents.generate_section_summaries, "delay", lambda *a, **k: sent.append(k))
+    await client.post(f"/api/v1/papers/{paper}/regenerate-summaries")
+    await client.post(f"/api/v1/papers/{paper}/regenerate-summaries?force=true")
+    assert sent == [{"force": False}, {"force": True}]
+    assert await used("ai") == 10                   # 42 pages cost 5 a run
+
+
+def test_a_long_book_costs_more_than_a_paper_and_stays_affordable():
+    assert quota.cost_of(None) == 1 and quota.cost_of(42) == 5
+    assert quota.cost_of(800) == 81 and quota.cost_of(10_000) == 100
+
+
+async def test_every_requeue_is_counted_and_refused_over_the_limit(client, db_session, monkeypatch):
+    from app.api.v1.endpoints import documents
+
+    user = await signed_in(client, db_session)
+    paper, job = await a_paper(db_session, user, "failed"), uuid4()
+    await db_session.execute(text(
+        "INSERT INTO ingestion_jobs (id, document_id, status, error_code) "
+        "VALUES (:j, :d, 'failed', 'arabic_style_confirmation_required')"), {"j": job, "d": paper})
+    await db_session.commit()
+    monkeypatch.setattr(documents.settings, "arabic_ocr_enabled", True)
+    monkeypatch.setattr(settings, "imports_daily_per_user", 1)
+    assert await quota.take("imports", user)
+    answer = await client.post(f"/api/v1/papers/{paper}/arabic-writing-style", json={"writing_style": "printed"})
+    assert answer.status_code == 429 and answer.json()["code"] == "daily_limit"
+    state = (await db_session.execute(text("SELECT status FROM ingestion_jobs WHERE id=:j"), {"j": job})).scalar_one()
+    assert state == "failed"
+
+
+async def test_an_upload_over_the_daily_limit_is_refused_before_the_file_is_read(client, db_session, monkeypatch):
+    user = await signed_in(client, db_session)
+    monkeypatch.setattr(settings, "imports_daily_per_user", 1)
+    assert await quota.take("imports", user)
+    read = []
+
+    async def body():
+        read.append(1)
+        yield b"--x--\r\n"
+
+    answer = await client.post("/api/v1/papers/upload", content=body(),
+                               headers={"content-type": "multipart/form-data; boundary=x"})
+    assert answer.status_code == 429 and answer.json()["code"] == "daily_limit" and not read
+
+
+# ── bodies ───────────────────────────────────────────────────────────────────
+
+async def test_a_question_with_pictures_fits_but_only_for_a_signed_in_reader(client, db_session):
+    big = {"query": "what is this?", "images_b64": ["A" * 3_000_000]}
+    route = f"/api/v1/papers/{uuid4()}/ask"
+    assert (await client.post(route, json=big)).status_code == 401
+    await signed_in(client, db_session)
+    assert (await client.post(route, json=big)).status_code == 404      # read, then: no such paper
+
+
+async def test_a_body_that_never_finishes_is_given_up():
+    sent = []
+    app = BodyLimitMiddleware(None, limit=10, seconds=0.05)
+
+    async def receive():
+        await asyncio.sleep(1)
+
+    async def send(message):
+        sent.append(message)
+
+    await app({"type": "http", "method": "POST", "path": "/api/v1/x", "headers": []}, receive, send)
+    assert sent[0]["status"] == 408
+
+
+def test_the_request_limit_runs_before_a_body_is_read():
+    from app.core.security import RateLimitMiddleware
+    from app.main import app
+
+    order = [m.cls for m in app.user_middleware]          # outermost first
+    assert order.index(RateLimitMiddleware) < order.index(BodyLimitMiddleware)
+
+
+def test_a_cut_off_compressed_body_is_an_error_and_a_two_part_one_is_whole():
+    packed = {"content-encoding": "gzip"}
+    with pytest.raises(httpx.DecodingError):
+        read_capped(response(gzip.compress(b"page" * 100)[:-12], **packed), 1000)
+    assert read_capped(response(gzip.compress(b"one ") + gzip.compress(b"two"), **packed), 100) == b"one two"
+
+
+def test_a_scraping_provider_cannot_hand_back_an_endless_answer():
+    from app.core.net_safety import CappedTransport
+
+    inner = httpx.MockTransport(lambda request: httpx.Response(200, stream=httpx.ByteStream(b"a" * 101)))
+    with httpx.Client(transport=CappedTransport(100, inner)) as client, pytest.raises(BodyTooLarge):
+        client.post("https://example.com/scrape", json={})
+
+
+# ── page pictures are drawn as needed ────────────────────────────────────────
+
+def test_the_vision_reader_draws_only_the_pages_it_will_send(tmp_path):
+    from app.extraction import vlm_client
+
+    assert len(vlm_client.render_pages(pdf_with_pages(tmp_path / "a.pdf", 3), 50, 2)) == 2
+
+
+def test_arabic_pages_are_drawn_when_they_are_used(tmp_path, monkeypatch):
+    from app.extraction import arabic_ocr
+
+    drawn = []
+    real = fitz.Page.get_pixmap
+    monkeypatch.setattr(fitz.Page, "get_pixmap", lambda self, **kw: drawn.append(1) or real(self, **kw))
+    pages, texts = arabic_ocr._render_document(pdf_with_pages(tmp_path / "a.pdf", 3), 50)
+    assert len(pages) == len(texts) == 3 and not drawn
+    assert pages[1].png.startswith(b"\x89PNG") and pages[1].page_number == 2 and len(drawn) == 1

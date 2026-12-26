@@ -141,6 +141,8 @@ def prepare(source, target):
     _, reserve = function_source(old_services, '_reserve_queue_capacity')
     if 'user_id' not in reserve.split('->')[0]:
         current_services = current_services.replace("await _reserve_queue_capacity(session, user_id=owner['user_id'])", 'await _reserve_queue_capacity(session)')
+    # The restored tree has no daily limits.
+    current_services = current_services.replace("    await count_import(owner['user_id'])     # it is extracted again, so it counts as an upload\n", '')
     old_services = replace_function(old_services, current_services, 'requeue_failed_job')
     if 'import hashlib' not in old_services:
         old_services = old_services.replace('import shutil', 'import shutil\nimport hashlib', 1)

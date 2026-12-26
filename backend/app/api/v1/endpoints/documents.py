@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import quota
 from app.api.deps import get_db, get_settings, get_current_user
 from app.api.arabic_status import document_error_fields
+from app.api.errors import UploadAdmissionError
 from app.api.errors import DocumentNotFound, TooManyQueuedJobs
 from app.core.config import Settings, settings
 from app.core.logging import get_logger
@@ -796,11 +797,6 @@ async def rechunk_paper(
     if not doc:
         raise DocumentNotFound(str(paper_id))
 
-    # Re-chunking runs here in the API process: once a minute per paper is plenty.
-    if not await quota.first_request("rechunk", paper_id, 60):
-        raise HTTPException(status_code=429, detail="This paper was just re-chunked. Try again in a minute.",
-                            headers={"Retry-After": "60"})
-
     extract_path = extracted_dir() / str(paper_id)
     if not extract_path.exists():
         raise HTTPException(
@@ -811,6 +807,17 @@ async def rechunk_paper(
                 "with an automatically chosen pipeline."
             ),
         )
+
+    # Re-chunking runs here in the API process and queues embedding and figure work: once per paper in five minutes,
+    # paid for before anything is replaced.
+    if not await quota.first_request("rechunk", paper_id, 300):
+        raise HTTPException(status_code=429, detail="This paper was just re-chunked. Try again in a few minutes.",
+                            headers={"Retry-After": "300"})
+    try:
+        await quota.spend("ai", current_user["id"], quota.cost_of(doc.get("page_count")))
+    except HTTPException:
+        await quota.forget_request("rechunk", paper_id)
+        raise
 
     from app.extraction.chunker import crop_code_blocks
     from app.extraction.glyph_repair import repair_chunks
@@ -1136,7 +1143,7 @@ async def confirm_arabic_writing_style(
         # this before changing the document so a full queue leaves no partial
         # manual confirmation behind.
         queued_job = await requeue_failed_job(db, job["id"])
-    except TooManyQueuedJobs:
+    except (TooManyQueuedJobs, UploadAdmissionError):
         await db.rollback()
         raise
     except ValueError:
@@ -1383,19 +1390,20 @@ async def regenerate_section_summaries(
         "force": force,
     }
     # A second click while the first is on its way queues nothing more.
-    if not await quota.first_request("summaries", paper_id, 600):
+    mark = "summaries-again" if force else "summaries"
+    if not await quota.first_request(mark, paper_id, 600):
         return queued
     try:
-        await quota.spend("ai", current_user["id"])
+        await quota.spend("ai", current_user["id"], quota.cost_of(doc.get("page_count")))
     except HTTPException:
-        await quota.forget_request("summaries", paper_id)     # nothing was queued
+        await quota.forget_request(mark, paper_id)     # nothing was queued
         raise
 
     # Fire the Celery task (idempotent inside the summarizer unless force=True)
     try:
         generate_section_summaries.delay(str(paper_id), force=force)  # type: ignore[attr-defined]
     except Exception as e:
-        await quota.forget_request("summaries", paper_id)
+        await quota.forget_request(mark, paper_id)
         logger.exception("Failed to dispatch regenerate summaries")
         raise HTTPException(status_code=500, detail=f"Failed to dispatch summarization task: {e}")
 
@@ -1435,7 +1443,7 @@ async def trigger_reading_order_reconstruction(
     if not await quota.first_request("reading-order", paper_id, 300):
         return queued
     try:
-        await quota.spend("ai", current_user["id"])
+        await quota.spend("ai", current_user["id"], quota.cost_of(doc.get("page_count")))
     except HTTPException:
         await quota.forget_request("reading-order", paper_id)     # nothing was queued
         raise

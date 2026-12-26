@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.limits import MAX_QUESTION
-from app.api.deps import get_db, ask_slot, AskBusy, get_current_user
+from app.api.deps import get_db, ai_slot, AskBusy, get_current_user
 from app.api.errors import ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
 from app.chat.study_agent import answer_study_question
@@ -410,7 +410,7 @@ async def chat_stream(
     async def event_stream():
         yield sse({"type": "created", "turn_id": str(user_turn["id"]), "conversation_id": str(conversation_id)})
         try:
-            async with ask_slot(user_id):
+            async with ai_slot(user_id):
                 answer, model, cited, steps = "", "", [], []
                 try:
                     async with async_session_factory() as session:

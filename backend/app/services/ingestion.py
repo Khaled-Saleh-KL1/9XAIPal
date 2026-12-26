@@ -197,6 +197,7 @@ async def requeue_failed_job(session: AsyncSession, job_id: UUID) -> dict:
     row = result.mappings().first()
     if not row:
         raise ValueError("only a failed ingestion job can be requeued")
+    await count_import(owner['user_id'])     # it is extracted again, so it counts as an upload
     return dict(row)
 
 

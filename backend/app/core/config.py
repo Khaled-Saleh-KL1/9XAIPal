@@ -625,6 +625,7 @@ class Settings(BaseSettings):
     search_daily_total: int = 3000
     imports_daily_per_user: int = 100
     imports_daily_total: int = 400
+    quota_new_account_days: int = 3        # younger accounts cannot use the last third of a daily total
     # Hard ceiling on ingestion jobs that are queued or in progress at once
     # (see app/services/ingestion.py::create_ingestion_job) — Celery runs
     # this box's extraction pipeline at --concurrency=1, so this is what

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.limits import MAX_PASSAGE, MAX_QUESTION
-from app.api.deps import get_db, ask_slot, AskBusy, get_current_user
+from app.api.deps import get_db, ai_slot, AskBusy, get_current_user
 from app.api.errors import DocumentNotFound, ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
 from app.chat.agent_tools import wants_outside_context
@@ -353,7 +353,7 @@ async def create_note_stream(
     async def event_stream():
         yield sse({"type": "created", "note_id": str(note_id)})
         try:
-            async with ask_slot(current_user["id"]):
+            async with ai_slot(current_user["id"]):
                 answer = ""
                 model = ""
                 retrieval_mode = None

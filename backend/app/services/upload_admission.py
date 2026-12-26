@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.api.errors import UploadAdmissionError
 from app.core.config import settings
-from app.services.ingestion import check_queue_capacity, count_import, create_ingestion_job, requeue_failed_job
+from app.services.ingestion import check_queue_capacity, create_ingestion_job, requeue_failed_job
 from app.services import documents as doc_service
 
 
@@ -160,7 +160,6 @@ async def accept_identity(session, *, user_id, identity, is_url=False, idem_key=
             previous = (await session.execute(text('SELECT id,status FROM ingestion_jobs WHERE document_id=:doc ORDER BY created_at DESC,id DESC LIMIT 1'), {'doc':doc['id']})).mappings().first()
             if previous and previous['status']=='failed':
                 job = await requeue_failed_job(session,previous['id'])
-                await count_import(user_id)          # a retry is extracted again, so it counts as an upload
             else:
                 job = await create_ingestion_job(session,doc['id'])
             await session.execute(text("UPDATE documents SET status='processing',error_message=NULL,updated_at=now() WHERE id=:id"), {'id':doc['id']})

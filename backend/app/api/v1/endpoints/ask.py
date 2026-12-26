@@ -2,7 +2,7 @@
 
 import json
 from uuid import UUID
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -10,12 +10,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.limits import MAX_QUESTION
-from app.api.deps import get_db, get_ask_limiter, ask_slot, AskBusy, get_current_user
+from app.api.deps import get_db, get_ask_limiter, ai_slot, AskBusy, get_current_user
 from app.api.errors import DocumentNotFound, ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
 from app.chat.orchestrator import handle_ask, handle_ask_stream
 from app.core.logging import get_logger
 from app.database.connection import async_session_factory
+from app.core import quota
 from app.services import documents as doc_service
 from app.database.repositories import chunks as chunk_repo
 from app.database.repositories import conversations as conv_repo
@@ -61,7 +62,7 @@ class AskPayload(BaseModel):
     # request so vision-capable models like gemma4 can actually see the image.
     # At most MAX_ASK_IMAGES: nginx sizes its body limit for this many
     # (backend/nginx/9xaipal.conf); the chat UI enforces the same number.
-    images_b64: Optional[list[str]] = Field(default=None, max_length=MAX_ASK_IMAGES)
+    images_b64: Optional[list[Annotated[str, Field(max_length=12_000_000)]]] = Field(default=None, max_length=MAX_ASK_IMAGES)
 
     # === Sub-thread (nested tangent) support ===
     # parent_turn_id: the turn this message is a reply to inside a sub-thread.
@@ -138,6 +139,8 @@ async def ask_paper(
     """Route a prompt to Local, Global, or External context and return an answer."""
     doc, current_chunk_id = await _resolve_ask_target(db, paper_id, payload, current_user["id"])
 
+    await quota.spend("ai", current_user["id"])
+
     result = await handle_ask(
         db,
         user_id=current_user["id"],
@@ -200,7 +203,7 @@ async def ask_paper_stream(
 
     async def event_stream():
         try:
-            async with ask_slot(user_id):
+            async with ai_slot(user_id):
                 try:
                     final: dict | None = None
                     async for event in handle_ask_stream(
