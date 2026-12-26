@@ -600,21 +600,25 @@ def _usable_pdf_text_layer(text: str) -> str | None:
     return candidate if body_letter_count >= 200 else None
 
 
-def _render_document(pdf_path: Path, dpi: int) -> tuple[list[RenderedPage], list[str]]:
-    rendered: list[RenderedPage] = []
-    source_texts: list[str] = []
+class _PageOnDemand:
+    """A RenderedPage whose picture is drawn each time it is asked for, so a long book is not held in memory."""
+
+    def __init__(self, pdf_path: Path, page_number: int, dpi: int):
+        self.page_number, self._path, self._dpi = page_number, pdf_path, dpi
+
+    @property
+    def png(self) -> bytes:
+        with fitz.open(self._path) as document:
+            page = document[self.page_number - 1]
+            pixmap = page.get_pixmap(
+                matrix=render.matrix(page.rect, self._dpi / 72), colorspace=fitz.csRGB, alpha=False)
+            return pixmap.tobytes("png")
+
+
+def _render_document(pdf_path: Path, dpi: int) -> tuple[list[_PageOnDemand], list[str]]:
     with fitz.open(pdf_path) as document:
-        for page_number, source_page in enumerate(document, start=1):
-            pixmap = source_page.get_pixmap(
-                matrix=render.matrix(source_page.rect, dpi / 72),
-                colorspace=fitz.csRGB,
-                alpha=False,
-            )
-            rendered.append(
-                RenderedPage(page_number=page_number, png=pixmap.tobytes("png"))
-            )
-            source_texts.append(source_page.get_text("text") or "")
-    return rendered, source_texts
+        source_texts = [page.get_text("text") or "" for page in document]
+    return [_PageOnDemand(pdf_path, number, dpi) for number in range(1, len(source_texts) + 1)], source_texts
 
 
 def _commit_prefix(
