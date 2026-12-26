@@ -17,6 +17,12 @@ from app.extraction import mineru_client, pipeline_sync
 from app.services.ingestion import check_disk_headroom, create_ingestion_job
 
 
+@pytest.fixture(autouse=True)
+def countable_pages(monkeypatch):
+    """These runs use stand-in files with the reader mocked; the page cap has its own tests."""
+    monkeypatch.setattr("app.extraction.pipeline_sync.check_page_count", lambda path: None)
+
+
 # ── disk headroom ────────────────────────────────────────────────────────────
 
 def test_disk_headroom_refuses_at_or_past_the_threshold(monkeypatch):
