@@ -367,6 +367,8 @@ class BodyTooLarge(ValueError):
 class _CappedBody:
     def __init__(self, response: httpx.Response, limit, seconds: float):
         encoding = response.headers.get("content-encoding", "").strip().lower()
+        self.gzip = encoding in ("gzip", "x-gzip")
+        self.tail, self.done, self.received = b"", False, False
         if encoding in ("", "identity"):
             self.unpack = None
         elif encoding in ("gzip", "x-gzip"):
@@ -380,11 +382,32 @@ class _CappedBody:
         self.deadline = time.monotonic() + seconds
         self.content = bytearray()
 
+    def _next_member(self, rest: bytes) -> bytes:
+        """A gzip body may be several streams one after another. Anything else after the end is dropped, and not
+        kept: zlib would hold every later byte in memory."""
+        if not self.gzip or self.done:
+            return b""
+        if len(rest) < 2:
+            self.tail = rest
+            return b""
+        if not rest.startswith(b"\x1f\x8b"):
+            self.done = True
+            return b""
+        self.unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        return rest
+
+    def finish(self) -> bytes:
+        if self.unpack is not None and self.received and not self.unpack.eof:
+            raise httpx.DecodingError("the compressed body was cut off")
+        return bytes(self.content)
+
     def feed(self, chunk: bytes) -> None:
         if time.monotonic() > self.deadline:
             raise httpx.ReadTimeout("the response took too long to arrive")
+        self.received = self.received or bool(chunk)
         if self.unpack is not None and self.unpack.eof:
-            return                       # zlib would keep every later byte in memory
+            chunk = self._next_member(self.tail + chunk)
+            self.tail = self.tail if not chunk else b""
         while chunk:
             if self.unpack is None:
                 self.content += chunk
@@ -397,7 +420,7 @@ class _CappedBody:
                     raise httpx.DecodingError(f"unreadable compressed body: {error}") from error
                 chunk = self.unpack.unconsumed_tail
                 if self.unpack.eof:
-                    chunk = b""          # anything after the end of the stream is not part of the body
+                    chunk = self._next_member(self.unpack.unused_data or chunk)
             limit = self.limit_for(self.content)
             if len(self.content) > limit:
                 raise BodyTooLarge(limit)
@@ -410,11 +433,32 @@ def read_capped(response: httpx.Response, limit, seconds: float = 300.0) -> byte
     # As received (no chunk size, which would wait to fill it). Unpacked here when compressed.
     for chunk in (response.iter_raw() if body.unpack else response.iter_bytes()):
         body.feed(chunk)
-    return bytes(body.content)
+    return body.finish()
 
 
 async def aread_capped(response: httpx.Response, limit, seconds: float = 300.0) -> bytes:
     body = _CappedBody(response, limit, seconds)
     async for chunk in (response.aiter_raw() if body.unpack else response.aiter_bytes()):
         body.feed(chunk)
-    return bytes(body.content)
+    return body.finish()
+
+
+class CappedTransport(httpx.BaseTransport):
+    """For a client that reads whole responses (a JSON API): no answer larger than ``limit`` bytes, unpacked."""
+
+    def __init__(self, limit: int, inner: httpx.BaseTransport | None = None):
+        self.limit, self.inner = limit, inner or httpx.HTTPTransport()
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        request.headers["Accept-Encoding"] = ACCEPT_ENCODING
+        response = self.inner.handle_request(request)
+        try:
+            content = read_capped(response, self.limit)
+        finally:
+            response.close()
+        headers = [(k, v) for k, v in response.headers.multi_items()
+                   if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+        return httpx.Response(response.status_code, headers=headers, content=content, extensions=response.extensions)
+
+    def close(self) -> None:
+        self.inner.close()
