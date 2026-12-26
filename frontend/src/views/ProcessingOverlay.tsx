@@ -160,6 +160,7 @@ function extractorLabel(ex: string | null | undefined): { label: string; tone: '
   if (ex === 'pymupdf_fallback') return { label: 'PyMuPDF fallback (degraded: no math LaTeX, no table structure)', tone: 'warn' };
   if (ex === 'trafilatura') return { label: 'trafilatura (readable content + real images, hotlinked)', tone: 'good' };
   if (ex === 'gemini_arabic_flash') return { label: 'Gemini Flash Arabic OCR', tone: 'good' };
+  if (ex === 'deepseek_arabic') return { label: 'DeepSeek Arabic OCR', tone: 'good' };
   if (ex === 'gemma4_arabic_fallback') return { label: 'Gemma 4 Arabic OCR fallback', tone: 'warn' };
   if (ex === 'gemini_gemma_arabic_hybrid') return { label: 'Gemini + Gemma Arabic OCR', tone: 'warn' };
   return { label: 'Choosing extractor…', tone: 'pending' };

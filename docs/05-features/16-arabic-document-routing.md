@@ -37,7 +37,7 @@ Arabic decisions need confidence checks; an unresolved style abstains.
 ```text
 PDF -> local language/style classification
     -> English -> configured extractor
-    -> Arabic printed/handwritten -> direct Gemini keys
+    -> Arabic printed/handwritten -> DeepSeek if its key is set -> direct Gemini keys
                                   -> ModelGateway if configured
                                   -> Gemma on recoverable exhaustion
     -> uncertain -> stored failure -> user confirmation
@@ -48,7 +48,7 @@ Extraction -> normalized chunks -> paper fast / book full processing
 flowchart TD
   PDF[PDF] --> CLASS[Local language and style classification]
   CLASS -->|English| ENG[Configured extractor]
-  CLASS -->|Printed or enabled handwriting| OCR[Direct Gemini keys then ModelGateway]
+  CLASS -->|Printed or enabled handwriting| OCR[DeepSeek if set, direct Gemini keys, ModelGateway]
   OCR -->|Recoverable exhaustion| GEMMA[Gemma from next uncommitted page]
   CLASS -->|Uncertain| CONFIRM[Stored failure and confirmation choices]
   ENG --> CHUNKS[Normalized chunks]

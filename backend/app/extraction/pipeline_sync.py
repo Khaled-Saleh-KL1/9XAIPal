@@ -61,6 +61,7 @@ from app.extraction.arabic_types import (
     HandwrittenArabicUnavailable,
     mineru_repairs_apply,
 )
+from app.extraction.deepseek_ocr import deepseek_first
 from app.extraction.gemini_ocr_client import GeminiOcrClient
 
 logger = get_logger(__name__)
@@ -564,7 +565,7 @@ def run_pipeline_sync(
                     pdf_path=pdf_path,
                     output_dir=output_dir,
                     classification=classification,
-                    gemini_client=GeminiOcrClient(writing_style="printed"),
+                    gemini_client=deepseek_first(GeminiOcrClient(writing_style="printed")),
                     gemma_client=GemmaArabicFallback(),
                     settings=settings,
                     progress_callback=_report_extraction_progress,
@@ -584,7 +585,7 @@ def run_pipeline_sync(
                     pdf_path=pdf_path,
                     output_dir=output_dir,
                     classification=classification,
-                    gemini_client=GeminiOcrClient(writing_style="handwritten"),
+                    gemini_client=deepseek_first(GeminiOcrClient(writing_style="handwritten")),
                     gemma_client=GemmaArabicFallback(),
                     settings=settings,
                     progress_callback=_report_extraction_progress,
