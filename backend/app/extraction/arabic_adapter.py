@@ -13,6 +13,7 @@ from markdown_it import MarkdownIt
 from markdown_it.common.utils import unescapeAll
 from markdown_it.rules_inline import html_inline, image
 
+from app.extraction import render
 from app.extraction.arabic_types import ArabicOcrPage, ParsedPagePrefix
 
 _MARKER_CANDIDATE_RE = re.compile(
@@ -545,7 +546,7 @@ def _extract_embedded_pdf_figures(
                 if caption is not None and caption["kind"] == "table":
                     continue
                 rect = region["bbox"]
-                pixmap = page.get_pixmap(matrix=matrix, clip=rect)
+                pixmap = page.get_pixmap(matrix=render.matrix(rect, matrix.a), clip=rect)
                 if pixmap.width < 80 or pixmap.height < 80:
                     continue
                 filename = (
@@ -671,7 +672,7 @@ def _embedded_image_regions(
             continue
         if rect.width * dpi / 72.0 < 80 or rect.height * dpi / 72.0 < 80:
             continue
-        pixmap = page.get_pixmap(matrix=matrix, clip=rect)
+        pixmap = page.get_pixmap(matrix=render.matrix(rect, matrix.a), clip=rect)
         if pixmap.width < 80 or pixmap.height < 80:
             continue
         regions.append({"bbox": rect, "image_rects": cluster["rects"], "kind": "image"})

@@ -19,6 +19,7 @@ import fitz
 from app.core import tracing
 from app.core.config import Settings, settings
 from app.core.logging import get_logger
+from app.extraction import render
 from app.extraction.arabic_adapter import (
     pages_to_content_list,
     parse_complete_page_prefix,
@@ -605,7 +606,7 @@ def _render_document(pdf_path: Path, dpi: int) -> tuple[list[RenderedPage], list
     with fitz.open(pdf_path) as document:
         for page_number, source_page in enumerate(document, start=1):
             pixmap = source_page.get_pixmap(
-                dpi=dpi,
+                matrix=render.matrix(source_page.rect, dpi / 72),
                 colorspace=fitz.csRGB,
                 alpha=False,
             )
