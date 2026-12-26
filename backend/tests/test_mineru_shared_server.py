@@ -61,11 +61,11 @@ def run(tmp_path, monkeypatch):
 
 
 def _cli_urls(monkeypatch, fail_on_shared_after=None):
-    """Replace _run_mineru_cli and record api_url per call. Optionally make
+    """Replace _run_reader and record api_url per call. Optionally make
     shared-URL calls fail once more than N of them have happened."""
     urls = []
 
-    def fake(binary, pdf, out, api_url, env, page_range):
+    def fake(pdf, out, api_url, env, page_range):
         urls.append(api_url)
         if (
             fail_on_shared_after is not None
@@ -74,11 +74,11 @@ def _cli_urls(monkeypatch, fail_on_shared_after=None):
         ):
             raise mineru_client.MinerUError("mineru failed (exit 1): shared died")
 
-    monkeypatch.setattr(mineru_client, "_run_mineru_cli", fake)
+    monkeypatch.setattr(mineru_client, "_run_reader", fake)
     return urls
 
 
-def test_healthy_shared_server_gets_the_cli_and_no_subprocess_starts(run, monkeypatch):
+def test_healthy_shared_server_gets_the_requests_and_no_subprocess_starts(run, monkeypatch):
     monkeypatch.setenv("MINERU_API_URL", SHARED + "/")
     monkeypatch.setattr(mineru_client.httpx, "get", lambda url, timeout: _Resp())
     urls = _cli_urls(monkeypatch)
@@ -144,11 +144,11 @@ def test_local_failure_is_not_retried(run, monkeypatch):
     monkeypatch.setenv("MINERU_API_URL", "")
     urls = []
 
-    def fake(binary, pdf, out, api_url, env, page_range):
+    def fake(pdf, out, api_url, env, page_range):
         urls.append(api_url)
         raise mineru_client.MinerUError("mineru failed (exit 1): bad pdf")
 
-    monkeypatch.setattr(mineru_client, "_run_mineru_cli", fake)
+    monkeypatch.setattr(mineru_client, "_run_reader", fake)
     with pytest.raises(mineru_client.MinerUError):
         run()
     assert urls == [LOCAL]

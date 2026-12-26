@@ -27,6 +27,8 @@ class _Session:
             return _Rows(self.overview_rows)
         if "INSERT INTO section_summaries" in statement_text:
             self.overview_values.append(parameters)
+        if "unnest" in statement_text:           # no source chunk has gone away
+            return _Rows([])
         return None
 
     def commit(self):
@@ -119,7 +121,9 @@ def test_arabic_summaries_use_arabic_skeleton_and_repair_model_labels(monkeypatc
         summarizer.SECTION_SUMMARY_PROMPT_V1 + summarizer.PAPER_OVERVIEW_PROMPT_V1
     )
     assert stored_sections[0]["prompt_hash"] != english_prompt_hash
-    assert overview_values[0]["prompt_hash"] == stored_sections[0]["prompt_hash"]
+    # Sections are stored as unfinished; the run's last statement (not seen by this fake session) lifts the mark.
+    assert stored_sections[0]["prompt_hash"].startswith(overview_values[0]["prompt_hash"] + ":")
+    assert stored_sections[0]["prompt_hash"].endswith(summarizer.BUILDING)
     overview_markdown = overview_values[0]["summary_markdown"]
     assert overview_markdown.startswith("### نظرة عامة على العمل:")
     assert "**المساهمة الأساسية:**" in overview_markdown
@@ -143,7 +147,7 @@ def test_english_summary_prompts_and_labels_remain_unchanged(monkeypatch):
     assert calls[1][0]["content"] == summarizer.PAPER_OVERVIEW_PROMPT_V1
     assert stored_sections[0]["summary_md"] == section_output
     assert overview_values[0]["summary_markdown"] == overview_output
-    assert stored_sections[0]["prompt_hash"] == summarizer.hash_prompt(
+    assert overview_values[0]["prompt_hash"] == summarizer.hash_prompt(
         summarizer.SECTION_SUMMARY_PROMPT_V1 + summarizer.PAPER_OVERVIEW_PROMPT_V1
     )
 

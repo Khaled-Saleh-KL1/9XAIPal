@@ -34,9 +34,10 @@ class ChunkNotFound(Exception):
 
 
 class ModelUnavailable(Exception):
-    def __init__(self, model: str, status_code: int | None = None):
+    def __init__(self, model: str, status_code: int | None = None, retry_after: float | None = None):
         self.model = model
         self.status_code = status_code
+        self.retry_after = retry_after      # seconds, when the provider said how long to wait
 
 
 class NoLLMConfigured(ModelUnavailable):

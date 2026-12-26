@@ -198,6 +198,14 @@ def _openai_payload(
     return payload
 
 
+def _retry_after(response: httpx.Response) -> Optional[float]:
+    """The Retry-After header in seconds; its date form is ignored."""
+    try:
+        return max(0.0, float(response.headers.get("retry-after", "")))
+    except ValueError:
+        return None
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Async chat (FastAPI request path)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -586,6 +594,7 @@ def _chat_sync_once(
             raise ModelUnavailable(
                 f"{resolved} ({e.response.status_code}: {body})",
                 status_code=e.response.status_code,
+                retry_after=_retry_after(e.response),
             )
         except httpx.RequestError as e:
             raise ModelUnavailable(f"{resolved} (network error: {e})")

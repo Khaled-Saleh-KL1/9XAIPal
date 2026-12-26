@@ -1,6 +1,6 @@
 """PDF structural extraction via MinerU with PyMuPDF degraded fallback.
 
-Primary path: invokes the host-installed ``mineru`` CLI (3.x) with the
+Primary path: asks a ``mineru-api`` server (3.x) over HTTP (reader_http.py) for the
 ``pipeline`` backend in ``auto`` method, which runs layout detection, OCR for
 scanned/image-only pages, table structure recognition, and equation → LaTeX.
 Produces:
@@ -126,17 +126,17 @@ def extract_pdf_sync(
     batch_size = _int_env("MINERU_PAGE_BATCH_SIZE", 100)
     batches = _plan_page_batches(total_pages, batch_size)
 
-    # MinerU 2.x/3.x's CLI is a thin client over a local FastAPI server. By
-    # default it starts that server as a subprocess and tears it down when the
-    # CLI exits. Inside the celery_worker container that lifecycle is fragile:
+    # The reader is a FastAPI server (mineru-api). Its command-line client
+    # starts one of its own by default and tears it down on exit; inside the
+    # celery_worker container that lifecycle was fragile:
     # the server starts with a 1-concurrent-request semaphore (it detects the
     # host as Mac) and routinely crashes mid-extraction on long books, leaking
     # semaphores and leaving the port in a half-closed state. The client then
     # fails every poll with "All connection attempts failed".
     #
     # We work around this by starting the FastAPI server ourselves as a
-    # long-lived background subprocess, pointing the CLI at it via `--api-url`,
-    # and tearing it down ourselves after the CLI finishes. The single server is
+    # long-lived background subprocess, sending it the page requests, and
+    # tearing it down ourselves after the last one. The single server is
     # reused across all page-batches (no per-batch restart) and we get a real
     # exit code to check after every batch.
     server_url: str | None = None
@@ -148,36 +148,36 @@ def extract_pdf_sync(
     shared_url = _shared_mineru_url()
     if shared_url:
         server_url = shared_url
-        logger.info(f"MinerU CLI will use the shared server at {shared_url}")
+        logger.info(f"MinerU requests go to the shared server at {shared_url}")
     else:
         server_url, server_proc, server_log_path, server_output_root = _start_mineru_api_server(env)
-        logger.info(f"MinerU CLI will use its own API server at {server_url}")
+        logger.info(f"MinerU requests go to its own API server at {server_url}")
 
-    def run_cli(out_dir: Path, page_range: Optional[tuple]) -> None:
-        # One CLI run. If the shared server fails mid-document (restart, OOM),
+    def read_pages(out_dir: Path, page_range: Optional[tuple]) -> None:
+        # One reader request. If the shared server fails mid-document (restart, OOM),
         # start our own server and finish locally rather than losing the document.
         nonlocal server_url, server_proc, server_log_path, server_output_root
         try:
-            _run_mineru_cli(binary, pdf_path, out_dir, server_url, env, page_range)
+            _run_reader(pdf_path, out_dir, server_url, env, page_range)
         except MinerUError:
             if server_proc is not None:
                 raise
             logger.warning("Shared MinerU server failed; retrying locally with its own server")
             server_url, server_proc, server_log_path, server_output_root = _start_mineru_api_server(env)
-            _run_mineru_cli(binary, pdf_path, out_dir, server_url, env, page_range)
+            _run_reader(pdf_path, out_dir, server_url, env, page_range)
         # MinerU drops some short pieces of text altogether; read those again (second_look.py, best effort).
         first, last = page_range if page_range else (0, sys.maxsize - 1)
         added = second_look.take(
             pdf_path, out_dir, first, last,
-            lambda sheets, folder: _run_mineru_cli(
-                binary, sheets, folder, server_url, env, None, timeout=SECOND_LOOK_TIMEOUT_SEC))
+            lambda sheets, folder: _run_reader(
+                sheets, folder, server_url, env, None, timeout=SECOND_LOOK_TIMEOUT_SEC))
         if added:
             logger.info(f"MinerU second look: {added} skipped pieces of text read")
 
     try:
         if len(batches) <= 1:
             # Single-shot path: small doc, unknown page count, or batching off.
-            run_cli(output_dir, batches[0])
+            read_pages(output_dir, batches[0])
         else:
             # Batched path: extract each page range into its own temp dir using
             # the shared server, then merge into a single MinerU-style layout.
@@ -195,7 +195,7 @@ def extract_pdf_sync(
                     bdir = batch_root / f"batch_{i:04d}"
                     bdir.mkdir(parents=True, exist_ok=True)
                     logger.info(f"MinerU batch {i + 1}/{len(batches)}: pages {start}-{end}")
-                    run_cli(bdir, (start, end))
+                    read_pages(bdir, (start, end))
                     batch_outputs.append((bdir, start))
                     if on_progress:
                         try:
@@ -305,32 +305,29 @@ def _plan_page_batches(total_pages: Optional[int], batch_size: int) -> list:
     return batches
 
 
-def _run_mineru_cli(
-    binary: str,
+def _run_reader(
     pdf_path: Path,
     out_dir: Path,
-    api_url: Optional[str],
-    env: dict,
+    api_url: str,
+    env: Optional[dict],
     page_range: Optional[tuple],
     timeout: Optional[float] = None,
 ) -> None:
-    """Run one MinerU CLI invocation into ``out_dir``; raise MinerUError on failure.
+    """Run one reader request (reader_http.py) into ``out_dir``; raise MinerUError on failure.
 
     ``page_range`` is a 0-based inclusive ``(start, end)`` tuple, or ``None`` to
     extract the whole document.
     """
     cmd = [
-        binary,
+        sys.executable,
+        str(Path(__file__).with_name("reader_http.py")),
         "-p", str(pdf_path),
         "-o", str(out_dir),
-        "-m", "auto",
-        "-b", "pipeline",
         "-l", settings.mineru_lang,
+        "--api-url", api_url,
     ]
     if page_range is not None:
         cmd += ["-s", str(page_range[0]), "-e", str(page_range[1])]
-    if api_url:
-        cmd += ["--api-url", api_url]
     logger.info(f"Running MinerU: {' '.join(cmd)}")
 
     proc = subprocess.run(

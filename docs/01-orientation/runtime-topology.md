@@ -34,7 +34,7 @@ See [Arabic operations](../runbooks/arabic-document-ocr.md),
 | Celery ingest worker | n/a | Yes | `celery_worker`, queue `ingest` |
 | Celery light worker | n/a | Yes | `celery_worker_light`, queue `celery` |
 | Ollama | `http://localhost:11434` | Optional* | Chat / VLM / classifier / embedding host |
-| MinerU CLI | binary on `$PATH` | Yes | Subprocess, not a service. `ALLOW_PYMUPDF_FALLBACK=true` degrades gracefully |
+| MinerU | `MINERU_API_URL`, else a local `mineru-api` subprocess | Yes | `mineru` on `$PATH` shows it is installed. `ALLOW_PYMUPDF_FALLBACK=true` degrades gracefully |
 | Web search | n/a | Optional | Cascade of 5 providers (tavily, linkup, exa, serpapi, then duckduckgo — see `search/web.py`); no local service. Tavily rotates across a list of keys first. The last needs no key, so this is never fully off. |
 | autoheal | n/a | Compose only | Restarts containers whose healthcheck goes unhealthy |
 

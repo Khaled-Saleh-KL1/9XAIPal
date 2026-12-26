@@ -28,6 +28,7 @@ async def get_gists_for_documents(
             SELECT document_id, level, sequence_start, summary_plain
             FROM section_summaries
             WHERE document_id = ANY(:doc_ids) AND summary_plain IS NOT NULL
+              AND COALESCE(prompt_hash, '') NOT LIKE '%building'   -- a set still being written
             ORDER BY level ASC, sequence_start ASC NULLS FIRST
         """),
         {"doc_ids": list(document_ids)},

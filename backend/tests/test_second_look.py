@@ -145,7 +145,7 @@ def test_the_extraction_takes_the_second_look(tmp_path, monkeypatch):
     pdf = page_pdf(tmp_path / "paper.pdf", (24, 40, "Purchase Order", 0), (200, 100, "Northwind Fasteners Ltd", 0))
     reader, runs = Reader(), []
 
-    def cli(binary, source, out_dir, api_url, env, page_range, timeout=None):
+    def cli(source, out_dir, api_url, env, page_range, timeout=None):
         runs.append(source.name)
         assert (timeout is None) == (source == pdf)
         if source == pdf:
@@ -158,7 +158,7 @@ def test_the_extraction_takes_the_second_look(tmp_path, monkeypatch):
     monkeypatch.setattr(mineru_client.shutil, "which", lambda _b: "/usr/bin/mineru")
     monkeypatch.setattr(mineru_client, "_build_mineru_env", lambda: {})
     monkeypatch.setattr(mineru_client, "_shared_mineru_url", lambda: "http://reader.test")
-    monkeypatch.setattr(mineru_client, "_run_mineru_cli", cli)
+    monkeypatch.setattr(mineru_client, "_run_reader", cli)
     monkeypatch.setattr(settings, "allow_pymupdf_fallback", False)
     out, extractor = mineru_client.extract_pdf_sync(pdf, "doc-1")
     assert runs == ["paper.pdf", "cut-outs.pdf"] and extractor == "mineru"

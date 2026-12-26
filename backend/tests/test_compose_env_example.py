@@ -141,3 +141,12 @@ def test_upload_limit_is_300_mb_everywhere():
     assert "\nMAX_UPLOAD_SIZE_MB=300\n" in prod_env
     compose = _load_compose("docker-compose.prod.yml")["services"]
     assert compose["api"]["environment"]["MAX_UPLOAD_SIZE_MB"] == "${MAX_UPLOAD_SIZE_MB:-300}"
+
+
+def test_the_summary_call_limit_in_the_env_file_reaches_the_workers_that_make_the_calls():
+    for name, services in (("docker-compose.yml", ("celery_worker", "celery_worker_light")),
+                           ("docker-compose.prod.yml", ("celery_worker", "celery_worker_light"))):
+        document = _load_compose(name)
+        for service in services:
+            environment = document["services"][service]["environment"]
+            assert environment.get("SUMMARY_MAX_CONCURRENCY") == "${SUMMARY_MAX_CONCURRENCY:-3}", (name, service)

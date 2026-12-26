@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A paper on the full chain can be read as soon as its text and search index are ready; section summaries and the
+  overview arrive behind it, and a half-written set is never used in answers. Until then an overview
+  question is answered from the paper's text.
+- Section summaries are written up to three at a time for the whole server (`SUMMARY_MAX_CONCURRENCY`), with the
+  same model calls and order as before, and wait and retry when the provider says it is rate limited.
+- Fixed: the automatic rollback after a failed deploy stopped before restoring anything, because one file it needs
+  was not set aside.
+- Extraction talks to the reader over HTTP instead of starting its command-line tool for every batch of pages (about
+  5 seconds less per batch); the request and the files are the same.
 - Limits against overloading the server, far above normal reading: request and download sizes, pages per PDF
   (10,000), picture size when a page is drawn, and daily counts for AI answers, web searches and imports. New
   database columns are added at startup.
