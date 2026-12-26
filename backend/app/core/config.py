@@ -114,6 +114,9 @@ class Settings(BaseSettings):
     arabic_gemini_send_media_resolution: bool = True
     arabic_gemini_gateway_batch_pages: int = Field(default=1, ge=1)
     arabic_gemini_gateway_max_wait_seconds: float = Field(default=120.0, ge=0)
+    # With DEEPSEEK_API_KEY set, DeepSeek reads Arabic pages before Gemini (app/extraction/deepseek_ocr.py).
+    arabic_deepseek_model: str = "deepseek-flash"
+    arabic_deepseek_base_url: str = "https://api.deepseek.com"
     arabic_gemma_fallback_model: str = "gemma4:31b-cloud"
     arabic_gemma_base_url: str = "https://ollama.com"
     # How to talk to that endpoint: Ollama's native /api/chat, or any

@@ -9,7 +9,8 @@
   the Arabic OCR path; confidently classified handwriting has its own configured route.
   Arabic document content reads right to left. See the
   [Arabic routing feature](docs/05-features/16-arabic-document-routing.md).
-- **OCR provider recovery.** The direct Gemini keys run first; a configured
+- **OCR provider recovery.** When `DEEPSEEK_API_KEY` is set, Arabic page pictures are sent to
+  DeepSeek first; a page it cannot read goes on to the chain below. The direct Gemini keys run first in that chain; a configured
   ModelGateway key is the backup. Recoverable exhaustion can continue with Gemma at the next uncommitted
   page, with provider provenance retained. See the
   [operator runbook](docs/runbooks/arabic-document-ocr.md).
