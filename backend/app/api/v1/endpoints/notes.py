@@ -346,6 +346,7 @@ async def create_note_stream(
             t for t in await note_repo.get_note_thread(db, payload.parent_note_id)
             if t["id"] != note_id
         ]
+    await db.commit()       # the request's session lives as long as the stream: give its connection back first
 
     def sse(event: dict) -> str:
         return _serialize_sse_event(event)

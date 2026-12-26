@@ -403,6 +403,7 @@ async def chat_stream(
     history = [{"role": t["role"], "content": t["content"]} for t in history]
     chat_notes = [{"body": n["body"], "origin": n["origin"]} for n in chat_notes]
     universal_notes = [{"body": n["body"], "origin": n["origin"]} for n in universal_notes]
+    await db.commit()       # the request's session lives as long as the stream: give its connection back first
 
     def sse(event: dict) -> str:
         return _serialize_sse_event(event)

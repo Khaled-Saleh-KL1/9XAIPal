@@ -769,12 +769,27 @@ async def delete_paper(
 
 
 _one_rebuild = asyncio.Lock()
+_REBUILD_WAIT_SECONDS = 15.0
+
+
+class _RebuildBusy(HTTPException):
+    def __init__(self):
+        super().__init__(503, "The server is busy rebuilding another paper. Try again in a moment.",
+                         headers={"Retry-After": "30"})
 
 
 async def _rebuild_in_turn(rebuild):
-    """A rebuild holds a whole book in this process's memory, so they wait for each other."""
-    async with _one_rebuild:
+    """A rebuild holds a whole book in this process's memory, so they wait for each other, for a short while. Call it
+    with no database connection held."""
+    try:
+        async with asyncio.timeout(_REBUILD_WAIT_SECONDS):
+            await _one_rebuild.acquire()
+    except TimeoutError:
+        raise _RebuildBusy() from None
+    try:
         return await run_in_threadpool(rebuild)
+    finally:
+        _one_rebuild.release()
 
 
 @router.post("/{paper_id}/rechunk", status_code=200)
@@ -823,11 +838,14 @@ async def rechunk_paper(
     if not await quota.first_request("rechunk", paper_id, 300):
         raise HTTPException(status_code=429, detail="This paper was just re-chunked. Try again in a few minutes.",
                             headers={"Retry-After": "300"})
+    cost = quota.cost_of(doc.get("page_count"))
+    charged, _ = quota.keys_and_limits("ai", current_user["id"])
     try:
-        await quota.spend("ai", current_user["id"], quota.cost_of(doc.get("page_count")))
+        await quota.spend("ai", current_user["id"], cost)
     except HTTPException:
         await quota.forget_request("rechunk", paper_id)
         raise
+    await db.commit()       # waiting for a turn and rebuilding need no database connection
 
     from app.extraction.chunker import crop_code_blocks
     from app.extraction.glyph_repair import repair_chunks
@@ -912,9 +930,19 @@ async def rechunk_paper(
     # An HTTPException raised in the worker thread propagates out of the await
     # unchanged, so the 409/500 branches above still reach the client as
     # themselves rather than as a 500.
-    chunks, source, glyphs_repaired, code_blocks_cropped, headings_report = (
-        await _rebuild_in_turn(_rebuild_chunks)
-    )
+    try:
+        chunks, source, glyphs_repaired, code_blocks_cropped, headings_report = (
+            await _rebuild_in_turn(_rebuild_chunks)
+        )
+    except _RebuildBusy:
+        await quota.forget_request("rechunk", paper_id)
+        await quota.refund(charged, cost)
+        raise
+
+    # It may have been deleted meanwhile. The row lock keeps it from going away until the new chunks are in.
+    if not await db.scalar(text("SELECT 1 FROM documents WHERE id=:id AND user_id=:user FOR UPDATE"),
+                           {"id": paper_id, "user": current_user["id"]}):
+        raise DocumentNotFound(str(paper_id))
 
     # Wipe and rebuild chunks / embeddings / assets atomically.
     await db.execute(text("""

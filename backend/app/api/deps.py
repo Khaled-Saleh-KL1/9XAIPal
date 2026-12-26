@@ -84,6 +84,7 @@ async def get_current_user(
         raise NotAdmitted(queue_position)
 
     _trace_user(user)
+    quota.reader.set((user["id"], user.get("created_at")))
     return user
 
 
@@ -214,7 +215,7 @@ async def ai_slot(user_id) -> AsyncIterator[None]:
 
 
 async def get_ask_limiter(
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> AsyncIterator[None]:
     """FastAPI dependency that limits concurrent /ask executions per user and
     globally.
@@ -224,5 +225,6 @@ async def get_ask_limiter(
     an _AsyncGeneratorContextManager that FastAPI then tries to use as an
     async iterator, which raises TypeError at dependency resolution time.
     """
+    await db.commit()                 # hold no database connection while waiting for a slot
     async with ask_slot(current_user["id"]):
         yield

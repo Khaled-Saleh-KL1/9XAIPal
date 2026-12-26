@@ -279,11 +279,12 @@ async def test_part_of_the_total_is_kept_for_accounts_that_are_not_new(db_sessio
         "INSERT INTO users (id, email, password_hash, created_at) VALUES (:i, :e, 'x', now() - interval '30 days')"),
         {"i": old, "e": f"{old}@example.com"})
     await db_session.commit()
+    made = await db_session.scalar(text("SELECT created_at FROM users WHERE id=:i"), {"i": old})
     await quota.spend("ai", uuid4())
     await quota.spend("ai", uuid4())
     with pytest.raises(HTTPException):
         await quota.spend("ai", uuid4())
-    await quota.spend("ai", old)
+    await quota.spend("ai", old, created_at=made)
 
 
 async def test_a_question_about_no_paper_costs_nothing(client, db_session):
@@ -442,3 +443,93 @@ async def test_document_rebuilds_take_turns():
 
     await asyncio.gather(*(documents._rebuild_in_turn(rebuild) for _ in range(3)))
     assert most == 1
+
+
+# ── nothing holds a database connection while it waits ──────────────────────
+
+async def until(condition, seconds=3):
+    async with asyncio.timeout(seconds):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+async def rechunkable(client, db_session, monkeypatch, tmp_path):
+    from app.api.v1.endpoints import documents
+
+    paper = await a_paper(db_session, await signed_in(client, db_session))
+    await db_session.commit()
+    (tmp_path / str(paper)).mkdir()
+    (tmp_path / str(paper) / "a.md").write_text("# Title\n\nSome words to cut into pieces.\n")
+    monkeypatch.setattr(documents, "extracted_dir", lambda: tmp_path)
+    monkeypatch.setattr(documents.embed_document, "delay", lambda *a, **k: None)
+    lock = asyncio.Lock()
+    monkeypatch.setattr(documents, "_one_rebuild", lock)
+    await lock.acquire()
+    return documents, paper, lock
+
+
+async def test_a_waiting_rechunk_holds_no_database_connection(client, db_session, monkeypatch, tmp_path):
+    from app.database.connection import engine
+
+    documents, paper, lock = await rechunkable(client, db_session, monkeypatch, tmp_path)
+    request = asyncio.create_task(client.post(f"/api/v1/papers/{paper}/rechunk"))
+    await until(lambda: lock._waiters)
+    assert engine.pool.checkedout() == 0
+    lock.release()
+    assert (await request).status_code == 200
+
+
+async def test_a_rechunk_that_cannot_get_a_turn_is_refused_and_costs_nothing(client, db_session, monkeypatch, tmp_path):
+    documents, paper, lock = await rechunkable(client, db_session, monkeypatch, tmp_path)
+    monkeypatch.setattr(documents, "_REBUILD_WAIT_SECONDS", 0.05)
+    answer = await client.post(f"/api/v1/papers/{paper}/rechunk")
+    assert answer.status_code == 503 and answer.headers["Retry-After"]
+    assert await used("ai") == 0
+    lock.release()
+    assert (await client.post(f"/api/v1/papers/{paper}/rechunk")).status_code == 200      # the mark was let go
+
+
+async def test_a_paper_deleted_while_its_rechunk_waited_stays_deleted(client, db_session, monkeypatch, tmp_path):
+    documents, paper, lock = await rechunkable(client, db_session, monkeypatch, tmp_path)
+    request = asyncio.create_task(client.post(f"/api/v1/papers/{paper}/rechunk"))
+    await until(lambda: lock._waiters)
+    await db_session.execute(text("DELETE FROM documents WHERE id=:id"), {"id": paper})
+    await db_session.commit()
+    lock.release()
+    assert (await request).status_code == 404
+
+
+@pytest.mark.parametrize("route", ["ask", "ask/stream"])
+async def test_a_question_waiting_for_the_model_holds_no_database_connection(client, db_session, monkeypatch, route):
+    from app.api import deps
+    from app.database.connection import engine
+
+    paper = await a_paper(db_session, await signed_in(client, db_session))
+    await db_session.commit()
+    full = asyncio.Semaphore(0)
+    monkeypatch.setattr(deps, "_ask_semaphore", full)
+    monkeypatch.setattr(settings, "ask_acquire_timeout_s", 0.5)
+    request = asyncio.create_task(client.post(f"/api/v1/papers/{paper}/{route}", json={"query": "why?"}))
+    await until(lambda: full._waiters)
+    assert engine.pool.checkedout() == 0
+    await request
+
+
+# ── the daily limit needs no second database connection ─────────────────────
+
+async def test_counting_opens_no_database_connection(monkeypatch):
+    from app.database.connection import engine
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setattr(settings, "ai_daily_per_user", 1)
+    monkeypatch.setattr(settings, "ai_daily_total", 3)
+    opened = []
+    monkeypatch.setattr(quota, "async_session_factory", lambda: opened.append(1), raising=False)
+    old = datetime.now(timezone.utc) - timedelta(days=30)
+    one = uuid4()
+    assert await quota.take("ai", one)
+    assert not await quota.take("ai", one, created_at=old)          # per user
+    assert await quota.take("ai", uuid4())
+    assert not await quota.take("ai", uuid4())                      # the kept third
+    assert await quota.take("ai", uuid4(), created_at=old)
+    assert not opened and engine.pool.checkedout() == 0

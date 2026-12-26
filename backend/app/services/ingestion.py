@@ -100,9 +100,10 @@ async def _reserve_queue_capacity(session: AsyncSession, user_id=None) -> None:
         await session.execute(text('DELETE FROM upload_reservations WHERE id=:id'), {'id':reservation})
 
 
-async def count_import(user_id) -> None:
+async def count_import(session: AsyncSession, user_id) -> None:
     """The daily ceiling on documents sent to extraction. Counted last, when nothing else can refuse the job."""
-    if not await quota.take("imports", user_id):
+    created_at = await session.scalar(text("SELECT created_at FROM users WHERE id=:id"), {"id": user_id})
+    if not await quota.take("imports", user_id, created_at=created_at):
         raise UploadAdmissionError("daily_limit", 429, quota.seconds_to_midnight())
 
 
@@ -127,7 +128,7 @@ async def create_ingestion_job(session: AsyncSession, document_id: UUID) -> dict
     ).scalar_one_or_none()
     if active is not None:
         raise JobAlreadyActive(str(document_id), active)
-    await count_import(user_id)
+    await count_import(session, user_id)
     result = await session.execute(
         text("""
             INSERT INTO ingestion_jobs (document_id, status, progress_updated_at)
@@ -197,7 +198,7 @@ async def requeue_failed_job(session: AsyncSession, job_id: UUID) -> dict:
     row = result.mappings().first()
     if not row:
         raise ValueError("only a failed ingestion job can be requeued")
-    await count_import(owner['user_id'])     # it is extracted again, so it counts as an upload
+    await count_import(session, owner['user_id'])     # it is extracted again, so it counts as an upload
     return dict(row)
 
 

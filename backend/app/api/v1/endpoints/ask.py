@@ -197,6 +197,7 @@ async def ask_paper_stream(
     """
     doc, current_chunk_id = await _resolve_ask_target(db, paper_id, payload, current_user["id"])
     user_id = current_user["id"]
+    await db.commit()       # the request's session lives as long as the stream: give its connection back first
 
     def sse(event: dict) -> str:
         return _serialize_sse_event(event)
