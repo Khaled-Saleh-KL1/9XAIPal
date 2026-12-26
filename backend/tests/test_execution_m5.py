@@ -134,7 +134,7 @@ def pipeline(*a,**kw):
     url,proc,log,root=mc._start_mineru_api_server(env)
     client.set(prefix+'guardian',proc.pid)
     try:
-        mc._run_mineru_cli(directory+'/mineru-cli',Path(directory)/'x.pdf',Path(directory),url,env,None)
+        mc.subprocess.run([directory+'/mineru-cli'],env=env,capture_output=True,text=True,timeout=600)
     finally:
         mc._stop_mineru_api_server(proc,log,root)
 tasks.run_pipeline_sync=pipeline

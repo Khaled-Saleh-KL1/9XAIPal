@@ -265,6 +265,8 @@ class Settings(BaseSettings):
     # Keep this modest — it is concurrent load on one inference endpoint, and a
     # hosted one may rate-limit. 1 restores the old sequential behaviour.
     vlm_max_concurrency: int = 4
+    # Section-summary calls in flight at once, counted across all worker processes (not per paper).
+    summary_max_concurrency: int = Field(default=3, gt=0)
 
     # Whether ingestion auto-generates a VLM description for every figure.
     # Each one is a cloud VLM call (see effective_vlm_model) — off saves that

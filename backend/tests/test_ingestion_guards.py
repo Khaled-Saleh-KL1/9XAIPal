@@ -97,7 +97,7 @@ def test_progress_callback_can_abort_a_batched_extraction(tmp_path, monkeypatch)
         lambda env: ("http://127.0.0.1:1", proc, tmp_path / "log", scratch),
     )
     ran = []
-    monkeypatch.setattr(mineru_client, "_run_mineru_cli", lambda *a, **k: ran.append(a[5]))
+    monkeypatch.setattr(mineru_client, "_run_reader", lambda *a, **k: ran.append(a[4]))
 
     pdf = tmp_path / "doc.pdf"
     pdf.write_text("x")

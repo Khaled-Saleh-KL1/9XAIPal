@@ -372,6 +372,24 @@ def _mark_document_and_job_failed(session, doc_uuid: UUID, error_message: str) -
         update_job_status_sync(session, job_row["id"], JobStatus.FAILED, error_message=error_message)
 
 
+def _publish_if_waiting(session, doc_uuid: UUID) -> None:
+    """Open the paper to its reader when the latest job waits only for the summaries.
+
+    The text is in place by then. A newer job (the paper is being extracted again) or a finished one is left alone,
+    so a late or repeated summary task cannot close it.
+    """
+    job = session.execute(
+        text(
+            "SELECT status FROM ingestion_jobs WHERE document_id = :doc_id "
+            "ORDER BY created_at DESC LIMIT 1"
+        ),
+        {"doc_id": doc_uuid},
+    ).mappings().first()
+    if job and job["status"] in (JobStatus.EMBEDDING.value, JobStatus.SUMMARIZING.value):
+        _mark_document_and_job_complete(session, doc_uuid)
+        session.commit()
+
+
 def _queue_search_vector_if_embedding_skipped(session, document_id: UUID) -> None:
     """Queue the small search-vector task for completed extraction-only paths.
 
@@ -743,13 +761,9 @@ def embed_document(self, document_id: str, force: bool = False) -> dict:
         # independent, prompt-hash-cached data and must not be regenerated.
         return {"document_id": document_id, "embedded": count, "forced": True}
     # Fire the high-quality section summarization pass (personal quality-first mode).
-    # This can take 5-15+ minutes per paper depending on length and hardware.
-    # The author explicitly accepts the wait for excellent overview answers.
-    #
-    # The document is marked "complete" only at the END of that task (which also
-    # generates figure descriptions). If we cannot dispatch it, embeddings are
-    # already the usable critical path, so mark complete here as a fallback so a
-    # paper never gets stuck in "processing" forever.
+    # That task marks the document "complete" as it starts, so the reader does not
+    # wait for the summaries. If we cannot dispatch it, mark complete here as a
+    # fallback so a paper never gets stuck in "processing" forever.
     try:
         from app.workers.tasks import generate_section_summaries
         generate_section_summaries.delay(document_id)  # type: ignore[attr-defined]
@@ -801,21 +815,8 @@ def generate_section_summaries(
 
     try:
         with sync_session() as session:
-            # Flip the latest job to "summarizing" for honest UI progress.
-            try:
-                job_row = session.execute(
-                    text("""
-                        SELECT id FROM ingestion_jobs
-                        WHERE document_id = :doc_id
-                        ORDER BY created_at DESC LIMIT 1
-                    """),
-                    {"doc_id": doc_uuid},
-                ).mappings().first()
-                if job_row and job_row.get("id"):
-                    update_job_status_sync(session, job_row["id"], "summarizing")
-                    session.commit()
-            except Exception:
-                pass
+            # The paper is readable from here on; summaries and figure descriptions arrive behind it.
+            _publish_if_waiting(session, doc_uuid)
 
             # Section summaries (non-fatal: a failure here must not block the
             # document from ever reaching "complete").
@@ -849,21 +850,18 @@ def generate_section_summaries(
                     )
                     session.rollback()
 
-            # This is the true end of the pipeline — NOW the document is complete.
-            _mark_document_and_job_complete(session, doc_uuid)
             session.commit()
 
     except Exception as exc:
         # Only reached on infrastructural failure (e.g. DB unreachable). Retry,
-        # and on final give-up still try to mark complete so the paper is usable.
+        # and on final give-up still try to open the paper so it is usable.
         logger.exception(f"[celery] generate_section_summaries failed document={document_id}: {exc}")
         try:
             raise self.retry(exc=exc)
         except MaxRetriesExceededError:
             try:
                 with sync_session() as session:
-                    _mark_document_and_job_complete(session, doc_uuid)
-                    session.commit()
+                    _publish_if_waiting(session, doc_uuid)
             except Exception:
                 logger.exception(f"[celery] Final completion fallback failed for {document_id}")
             return {"document_id": document_id, "status": "complete_with_errors"}

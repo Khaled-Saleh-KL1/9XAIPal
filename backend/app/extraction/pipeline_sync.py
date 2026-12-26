@@ -945,7 +945,8 @@ def _finish_ingestion(
     #
     # Embeddings, section summaries, and figure descriptions all run in
     # downstream Celery tasks (embed_document → generate_section_summaries).
-    # The document only becomes "complete" when that final task finishes.
+    # The document becomes "complete" when generate_section_summaries starts
+    # (the text and vectors are in place; summaries arrive behind it).
     # Marking it complete here was the bug that made the UI report "done"
     # while the worker was still embedding and describing figures.
     update_document_status_sync(session, document_id, "processing", page_count=page_count)

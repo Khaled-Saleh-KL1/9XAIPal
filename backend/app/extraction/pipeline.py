@@ -37,7 +37,7 @@ async def run_pipeline(
     job_id: UUID,
     pdf_path: Path,
 ) -> None:
-    """Full extraction pipeline: MinerU CLI → markdown → chunks → assets → embedding."""
+    """Full extraction pipeline: MinerU → markdown → chunks → assets → embedding."""
     try:
         # Step 1: Extract with MinerU (subprocess: magic-pdf -p ... -o ... -m auto)
         await update_job_status(session, job_id, JobStatus.EXTRACTING)
@@ -113,8 +113,8 @@ async def run_pipeline(
 
         # Step 6: Record page count, but DO NOT mark complete yet — embedding,
         # section summaries, and figure descriptions still run downstream. The
-        # document only becomes "complete" when generate_section_summaries
-        # finishes, so the UI never claims "done" while work continues.
+        # document becomes "complete" when generate_section_summaries starts,
+        # once the text and vectors are in place.
         page_count = get_page_count(pdf_path)
         await session.execute(
             text("""

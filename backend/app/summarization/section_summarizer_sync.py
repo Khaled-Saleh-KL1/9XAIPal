@@ -3,14 +3,17 @@
 Groups chunks under major headings (H1/H2) and produces high-quality,
 attributed summaries using the local Ollama model.
 
-This is intentionally slow and high-quality — the author explicitly accepts
-longer ingestion times in exchange for excellent "paper overview" answers.
+Section calls run a few at a time (``summary_max_concurrency``, for the whole
+worker); the calls made, their inputs and the stored order are those of a
+one-by-one run.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 from uuid import UUID
 
@@ -23,12 +26,53 @@ from app.core.language import (
     normalize_arabic_for_matching,
 )
 from app.llm.resolver import resolve_llm_sync
+from app.api.errors import ModelUnavailable
 from app.core import tracing
+from app.core.config import settings
+from app.embeddings.bulk_semaphore import bulk_embedding_permit
 from app.core.logging import get_logger
 from app.llm.client import chat_sync
 from app.llm.ollama_client import hash_prompt
 
 logger = get_logger(__name__)
+
+# Rows of a run that has not finished carry this after their prompt hash: readers leave them out, and the
+# idempotency check does not take them for a finished set.
+BUILDING = ":building"
+_SLOTS_KEY = "9xaipal:summary-calls"
+_SLOT_TTL_SECONDS = 360          # renewed while the call runs; only a killed worker leaves it to expire
+_RATE_LIMIT_RETRIES = 4
+_RATE_LIMIT_WAIT_MAX = 60.0
+_sleep = time.sleep
+
+
+def _call_model(messages: list[dict], model: str, temperature: float) -> str:
+    """One summary call, inside one of the worker-wide slots, waiting out a 429."""
+    for attempt in range(_RATE_LIMIT_RETRIES + 1):
+        # The permit is not specific to embeddings: a Redis lease under its own key.
+        with bulk_embedding_permit(
+            key_prefix=_SLOTS_KEY, max_inflight=settings.summary_max_concurrency, ttl_s=_SLOT_TTL_SECONDS
+        ):
+            try:
+                result = chat_sync(messages, model=model, temperature=temperature)
+                return (result.get("content") or "").strip()
+            except ModelUnavailable as e:
+                if e.status_code != 429 or attempt == _RATE_LIMIT_RETRIES:
+                    raise
+                wait = e.retry_after if e.retry_after is not None else 5.0 * 2 ** attempt
+                logger.warning("[summarizer] Rate limited; waiting %.0fs", min(wait, _RATE_LIMIT_WAIT_MAX))
+                _sleep(min(wait, _RATE_LIMIT_WAIT_MAX))    # holding the slot, so the others slow down too
+
+
+def _chunks_still_there(session: Session, section: dict) -> bool:
+    missing = session.execute(
+        text("""
+            SELECT wanted.id FROM unnest(CAST(:ids AS uuid[])) AS wanted(id)
+            WHERE NOT EXISTS (SELECT 1 FROM chunks WHERE chunks.id = wanted.id)
+        """),
+        {"ids": [UUID(cid) for cid in section["source_chunk_ids"]]},
+    ).mappings().all()
+    return not missing
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -543,7 +587,9 @@ def generate_and_store_section_summaries_sync(
 
     summaries_created = 0
     failures: list[str] = []
+    building = f"{prompt_hash}{BUILDING}"
 
+    wanted: list[tuple[dict, str]] = []
     for sec in sections:
         if arabic_source and _is_arabic_table_of_contents_heading(
             sec["heading_text"]
@@ -563,7 +609,9 @@ def generate_and_store_section_summaries_sync(
             continue
 
         section_text = sec["text"][:12000]  # Safety cap — very long sections get truncated
+        wanted.append((sec, section_text))
 
+    def summarize(section_text: str) -> str:
         messages = [
             {
                 "role": "system",
@@ -571,38 +619,52 @@ def generate_and_store_section_summaries_sync(
             },
             {"role": "user", "content": section_text},
         ]
+        return _call_model(messages, model, 0.25)
 
-        try:
-            result = chat_sync(messages, model=model, temperature=0.25)
-            content = (result.get("content") or "").strip()
-        except Exception as e:
-            logger.exception(f"[summarizer] LLM call failed for section {sec['section_id']}: {e}")
-            failures.append(str(e))
-            continue  # error text must never be stored as the section's summary
+    # The calls run in the pool; the session is used on this thread only, and results are taken in reading order.
+    pool = ThreadPoolExecutor(max_workers=max(1, min(settings.summary_max_concurrency, len(wanted))))
+    try:
+        call = tracing.carry_context(summarize)
+        pending = [pool.submit(call, section_text) for _, section_text in wanted]
+        for (sec, section_text), future in zip(wanted, pending):
+            try:
+                content = future.result()
+            except Exception as e:
+                logger.exception(f"[summarizer] LLM call failed for section {sec['section_id']}: {e}")
+                failures.append(str(e))
+                continue  # error text must never be stored as the section's summary
 
-        content = _localize_leading_summary_labels(content, section_text)
-        if not content:
-            plain = content
-        else:
-            # Create a plain version by stripping markdown roughly
-            plain = re.sub(r"#{1,6}\s+", "", content)
-            plain = re.sub(r"\*\*(.+?)\*\*", r"\1", plain)
-            plain = re.sub(r"\*(.+?)\*", r"\1", plain)
-            plain = re.sub(r"\n{3,}", "\n\n", plain).strip()
+            if not _chunks_still_there(session, sec):
+                # Extracted again while this ran: the new extraction brings its own summaries.
+                session.rollback()
+                logger.info(f"[summarizer] Chunks of {document_id} were replaced; stopping")
+                return {"skipped": True, "reason": "chunks_replaced"}
 
-        _store_section_summary(
-            session,
-            document_id=document_id,
-            section=sec,
-            summary_md=content,
-            summary_plain=plain,
-            model=model,
-            prompt_hash=prompt_hash,
-        )
-        summaries_created += 1
-        session.commit()  # Commit per section so partial progress survives crashes
+            content = _localize_leading_summary_labels(content, section_text)
+            if not content:
+                plain = content
+            else:
+                # Create a plain version by stripping markdown roughly
+                plain = re.sub(r"#{1,6}\s+", "", content)
+                plain = re.sub(r"\*\*(.+?)\*\*", r"\1", plain)
+                plain = re.sub(r"\*(.+?)\*", r"\1", plain)
+                plain = re.sub(r"\n{3,}", "\n\n", plain).strip()
 
-        logger.info(f"[summarizer] Stored summary for {sec['heading_text'][:60]} (level {sec['level']})")
+            _store_section_summary(
+                session,
+                document_id=document_id,
+                section=sec,
+                summary_md=content,
+                summary_plain=plain,
+                model=model,
+                prompt_hash=building,
+            )
+            summaries_created += 1
+            session.commit()  # Commit per section so partial progress survives crashes
+
+            logger.info(f"[summarizer] Stored summary for {sec['heading_text'][:60]} (level {sec['level']})")
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
     # ── Paper-level executive overview (level 0) ─────────────────────────────
     if summaries_created > 0:
@@ -634,8 +696,7 @@ def generate_and_store_section_summaries_sync(
         ]
 
         try:
-            ov_result = chat_sync(overview_messages, model=model, temperature=0.2)
-            ov_content = (ov_result.get("content") or "").strip()
+            ov_content = _call_model(overview_messages, model, 0.2)
         except Exception as e:
             logger.exception(f"[summarizer] Paper overview LLM call failed: {e}")
             failures.append(str(e))
@@ -674,24 +735,25 @@ def generate_and_store_section_summaries_sync(
                     "summary_markdown": ov_content,
                     "summary_plain": ov_plain,
                     "model": model,
-                    "prompt_hash": prompt_hash,
+                    "prompt_hash": f"{prompt_hash}:partial" if failures else prompt_hash,
                 },
             )
-            session.commit()
             summaries_created += 1
             logger.info(f"[summarizer] Stored paper-level executive overview for {document_id}")
 
+    # The run is over: let readers see it. A run with failures is marked incomplete so that the idempotency
+    # check regenerates it next time.
+    session.execute(
+        text("""
+            UPDATE section_summaries SET prompt_hash = :final
+            WHERE document_id = :doc_id AND model = :model AND prompt_hash = :building
+        """),
+        {"doc_id": str(document_id), "model": model, "building": building,
+         "final": f"{prompt_hash}:partial" if failures else prompt_hash},
+    )
+    session.commit()
+
     if failures:
-        # Mark this run incomplete so the idempotency check regenerates it next time.
-        session.execute(
-            text("""
-                UPDATE section_summaries SET prompt_hash = :partial
-                WHERE document_id = :doc_id AND model = :model AND prompt_hash = :ph
-            """),
-            {"doc_id": str(document_id), "model": model, "ph": prompt_hash,
-             "partial": f"{prompt_hash}:partial"},
-        )
-        session.commit()
         tracing.mark_failed(f"{len(failures)} summary call(s) failed: {failures[0]}")
     elif summaries_created:
         # The readers take every model's rows, so an older model's set would

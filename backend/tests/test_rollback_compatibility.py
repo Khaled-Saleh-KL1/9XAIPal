@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PRE_SPLIT_REVISION = '224051d4e8fb1b0c1e9615fe6e35e458c966f4e6'
 # Queue-aware release without the upload, storage and redelivery limits.
 PRE_LIMITS_REVISION = 'b3930e73f564303e075306a42bd7b1be1a8f94ff'
+# The release before summaries ran in parallel and the reader was called over HTTP.
+PRE_SPEED_REVISION = '30986bc5b6b7842fb4c8c7313e5a5c19619345b0'
 
 
 def extract_pre_split_tree(target, revision=PRE_SPLIT_REVISION):
@@ -154,7 +156,7 @@ app.worker_main(['worker','--pool=prefork','--concurrency=2','-Q','celery','--wi
         if keys: client.delete(*keys)
 
 
-@pytest.mark.parametrize('revision', ['current', '0aacd51', '52c6c08'])
+@pytest.mark.parametrize('revision', ['current', 'pre-speed', '0aacd51', '52c6c08'])
 def test_overlay_already_fenced_revision_does_not_wrap_it_twice(tmp_path, db_session_sync, revision):
     import shutil
     import tarfile
@@ -162,6 +164,8 @@ def test_overlay_already_fenced_revision_does_not_wrap_it_twice(tmp_path, db_ses
     target = tmp_path / 'split'
     if revision == 'current':
         shutil.copytree(ROOT / 'backend/app', target / 'backend/app', ignore=shutil.ignore_patterns('storage','__pycache__'))
+    elif revision == 'pre-speed':
+        extract_pre_split_tree(target, PRE_SPEED_REVISION)
     else:
         archives = os.environ.get('M4_SPLIT_ARCHIVE_DIR')
         if not archives:
@@ -170,7 +174,7 @@ def test_overlay_already_fenced_revision_does_not_wrap_it_twice(tmp_path, db_ses
             archive.extractall(target, filter='data')
     original_pipeline = (target/'backend/app/extraction/pipeline_sync.py').read_text()
     subprocess.run([sys.executable, str(ROOT / 'scripts/prepare-celery-rollback.py'), str(ROOT),str(target)],check=True, **python_subprocess_options())
-    if revision != 'current':
+    if revision not in ('current', 'pre-speed'):
         import yaml
         for filename in ('docker-compose.prod.yml','docker-compose.yml'):
             services=yaml.safe_load((target/'backend'/filename).read_text())['services']
@@ -243,13 +247,15 @@ async def test_pre_split_overlay_can_launch_subprocess_before_workers_start(tmp_
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize('revision', ['pre-split', 'pre-limits', '0aacd51', '52c6c08'])
+@pytest.mark.parametrize('revision', ['pre-split', 'pre-limits', 'pre-speed', '0aacd51', '52c6c08'])
 def test_restored_api_can_requeue_failed_generation(tmp_path, db_session_sync, revision):
     target = tmp_path/'old'
     if revision == 'pre-split':
         extract_pre_split_tree(target)
     elif revision == 'pre-limits':
         extract_pre_split_tree(target, PRE_LIMITS_REVISION)
+    elif revision == 'pre-speed':
+        extract_pre_split_tree(target, PRE_SPEED_REVISION)
     else:
         archives = os.environ.get('M4_SPLIT_ARCHIVE_DIR')
         if not archives:
@@ -277,7 +283,7 @@ asyncio.run(main())
 ''')
     result = subprocess.run([sys.executable,str(script),str(job)], **python_subprocess_options(backend_dir=target/'backend'), capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    if revision == 'pre-limits':
+    if revision in ('pre-limits', 'pre-speed'):
         # The installer also replaces worker functions there: the task module
         # must import, and a link that turns out to be a PDF must still be adopted.
         storage = tmp_path/'storage'

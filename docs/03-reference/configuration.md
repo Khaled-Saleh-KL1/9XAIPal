@@ -172,6 +172,7 @@ Which pipeline a document takes after chunking. Detail:
 | --- | --- | --- |
 | `INGEST_PROFILE` | `fast` | `fast` = a paper is complete once MinerU and the chunker have run: no whole-document embeddings or section summaries; figure-only retrieval indexing still runs when enabled. `full` = the historical chain, still honouring `PAPER_ONLY_MODE` below. |
 | `VLM_MAX_CONCURRENCY` | `4` | Figure descriptions generated in parallel. The calls are network I/O, so a small pool turns wall-clock from the sum of every figure into roughly the slowest one. `1` restores sequential. ⚠ Concurrent load on one inference endpoint: a hosted one may rate-limit. |
+| `SUMMARY_MAX_CONCURRENCY` | `3` | Section-summary calls in flight at once, counted across all worker processes. `1` restores one by one. A 429 is waited out (`Retry-After`, else 5 s doubling), at most 4 times. |
 
 ⚠ The profile applies **only to `doc_kind='paper'`**. A book always takes the full chain: it can
 neither be stuffed into a context window nor usefully full-text scanned, so it still needs vectors

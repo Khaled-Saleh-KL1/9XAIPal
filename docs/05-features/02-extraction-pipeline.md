@@ -32,18 +32,19 @@ bounding box, plus the figure crops as image files.
 
 **Where.** [`extraction/mineru_client.py`](../../backend/app/extraction/mineru_client.py)
 (`extract_pdf_sync`, `find_markdown_output`, `find_content_list`, `find_images`);
-the `mineru` CLI is installed in the worker image (`Dockerfile.mineru`, weights from Hugging Face).
+MinerU is installed in the worker image (`Dockerfile.mineru`, weights from Hugging Face).
 
-**How it works.** `mineru -p documents/<uuid>.pdf -o extracted/<doc_id> -m auto` with the
-`pipeline` backend: layout detection, OCR for scanned/image-only pages, table structure
+**How it works.** `extraction/reader_http.py`, a small child process, posts the PDF to a
+`mineru-api` server (`auto` method, `pipeline` backend) and unpacks the result into
+`extracted/<doc_id>`: layout detection, OCR for scanned/image-only pages, table structure
 recognition, equation → LaTeX. Output: `<stem>.md` (markdown with `$…$` math, `|…|` tables,
 `![](img)`), `<stem>_content_list.json` (the ordered typed blocks with `page_idx`) and
 `images/*.jpg`. The chunker (feature 24) consumes `content_list.json`; the markdown is kept for
-the regex fallback and for re-chunking. A non-zero exit raises `MinerUError`; job and document are
+the regex fallback and for re-chunking. A failed request raises `MinerUError`; job and document are
 marked `failed` with the message.
 
-With `MINERU_API_URL` set (production default `http://mineru-shared:8000`), the CLI is pointed at
-that shared server via `--api-url` instead of a per-extraction `mineru-api` subprocess. An
+With `MINERU_API_URL` set (production default `http://mineru-shared:8000`), requests go to
+that shared server instead of a per-extraction `mineru-api` subprocess. An
 unhealthy server at start, or a failure mid-document, falls back to the local subprocess.
 Empty or unset keeps the old behaviour.
 

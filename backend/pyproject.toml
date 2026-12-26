@@ -93,7 +93,7 @@ dependencies = [
 # default CUDA build instead of the CPU-only index, and the whole
 # NVIDIA/cuda-toolkit dependency chain came back).
 #
-# PDF extraction — the primary extractor, invoked as the `mineru` CLI.
+# PDF extraction — the primary extractor, asked over HTTP (mineru-api).
 # Pinned 2026-07-25: 3.4.4 verified working on Apple Silicon (host, no CUDA,
 # no Docker). Keep the `pipeline` backend that mineru_client.py passes: the
 # `hybrid-engine` measured 8.5x slower with worse heading classification,

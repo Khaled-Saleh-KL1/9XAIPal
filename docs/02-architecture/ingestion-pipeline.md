@@ -44,7 +44,7 @@ provider credentials, recovery and handwritten-confirmation limits.
 | Embeddings | ✗ whole-document; ✅ figure-only when enabled | ✅ (unless paper-only skips them) |
 | Section summaries | ✗ | ✅ |
 | VLM figure descriptions | background, when enabled | ✅ |
-| Complete after | **chunking** | `generate_section_summaries` |
+| Complete after | **chunking** | embeddings, as `generate_section_summaries` starts |
 
 Under `fast` a paper is readable once its selected extractor and the chunker finish; nothing stands between
 dropping a PDF and reading it. Everything the model needs is derived at question time by
@@ -82,7 +82,7 @@ poll /papers/{id}/progress every 1s
                                                       │
                                                       ▼
                                                     UPDATE ingestion_jobs → 'extracting'
-                                                    mineru -p ... -o extracted/<doc_id>
+                                                    POST mineru-api /tasks → extracted/<doc_id>
                                                       → writes extracted/<doc_id>/*.md + images
                                                       │
                                                       ▼
@@ -221,12 +221,13 @@ The frontend starts a 1-second poll against `/progress`, showing the `Processing
 `process_ingestion` calls `run_pipeline_sync`:
 
 1. `UPDATE ingestion_jobs SET status='extracting'`.
-2. `mineru -p documents/<uuid>.pdf -o extracted/<doc_id> -m auto`.
+2. `reader_http.py` sends the PDF to `mineru-api` (`auto` method, `pipeline` backend), one batch of pages at a time,
+   and unpacks the result into `extracted/<doc_id>`.
 3. MinerU writes one or more `.md` files and asset images.
 4. `find_markdown_output` picks the largest `.md` file.
 5. `find_images` recursively collects every image file.
 
-If `mineru` exits non-zero, the pipeline raises `MinerUError`, the job
+If the request fails, the pipeline raises `MinerUError`, the job
 + document are marked `failed`, and the polling frontend exits to the
 library.
 
@@ -272,11 +273,12 @@ matching downstream task.
      `generate_section_summaries.delay(document_id)`, the chain is re-attached here.
 4. `UPDATE documents SET status='processing', page_count=<pypdf count>`.
 
-⚠ **On the full chain the pipeline does NOT mark the document complete.** Completion is set by
-`_mark_document_and_job_complete` at the end of `generate_section_summaries`
-([`workers/tasks.py`](../../backend/app/workers/tasks.py)), the normal exit whenever anything is
-dispatched. Marking it complete before that was the bug that made the UI report "done" while the
-worker was still embedding and describing figures.
+⚠ **On the full chain the pipeline does NOT mark the document complete.** Completion is set as
+`generate_section_summaries` starts ([`workers/tasks.py`](../../backend/app/workers/tasks.py),
+`_publish_if_waiting`), when the text and vectors are in place: the reader does not wait for the
+summaries. Until a set of summaries is finished its rows carry `:building` after their prompt hash,
+and readers leave them out. Section calls run `SUMMARY_MAX_CONCURRENCY` at a time across all worker
+processes, stored in reading order, and a 429 is waited out.
 
 The fast path is the one exception: it sets `embedding_mode='skipped'` (reason `fast_ingest`),
 records `page_count`, marks the document and job complete, dispatches only the optional

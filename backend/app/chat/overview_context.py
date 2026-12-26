@@ -40,6 +40,7 @@ async def get_section_summaries(
                 model, created_at
             FROM section_summaries
             WHERE document_id = :doc_id
+              AND COALESCE(prompt_hash, '') NOT LIKE '%building'   -- a set still being written
             ORDER BY
                 level ASC,                    -- paper overview (0) first
                 sequence_start ASC NULLS LAST,
