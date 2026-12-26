@@ -11,6 +11,7 @@ from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import aiofiles
+import asyncio
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, Response, Header, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -767,6 +768,15 @@ async def delete_paper(
     await run_in_threadpool(_remove_artefacts)
 
 
+_one_rebuild = asyncio.Lock()
+
+
+async def _rebuild_in_turn(rebuild):
+    """A rebuild holds a whole book in this process's memory, so they wait for each other."""
+    async with _one_rebuild:
+        return await run_in_threadpool(rebuild)
+
+
 @router.post("/{paper_id}/rechunk", status_code=200)
 async def rechunk_paper(
     paper_id: UUID,
@@ -903,7 +913,7 @@ async def rechunk_paper(
     # unchanged, so the 409/500 branches above still reach the client as
     # themselves rather than as a 500.
     chunks, source, glyphs_repaired, code_blocks_cropped, headings_report = (
-        await run_in_threadpool(_rebuild_chunks)
+        await _rebuild_in_turn(_rebuild_chunks)
     )
 
     # Wipe and rebuild chunks / embeddings / assets atomically.

@@ -424,3 +424,21 @@ def test_arabic_pages_are_drawn_when_they_are_used(tmp_path, monkeypatch):
     pages, texts = arabic_ocr._render_document(pdf_with_pages(tmp_path / "a.pdf", 3), 50)
     assert len(pages) == len(texts) == 3 and not drawn
     assert pages[1].png.startswith(b"\x89PNG") and pages[1].page_number == 2 and len(drawn) == 1
+
+
+async def test_document_rebuilds_take_turns():
+    import time
+
+    from app.api.v1.endpoints import documents
+
+    running, most = 0, 0
+
+    def rebuild():
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        time.sleep(0.05)
+        running -= 1
+
+    await asyncio.gather(*(documents._rebuild_in_turn(rebuild) for _ in range(3)))
+    assert most == 1
