@@ -872,3 +872,54 @@ async def test_a_given_up_article_is_marked_failed(db_session):
     await asyncio.to_thread(tasks._fail_article, (str(paper), str(job), "https://example.test/a"), {})
     for table, row in (("documents", paper), ("ingestion_jobs", job)):
         assert await db_session.scalar(text(f"SELECT status FROM {table} WHERE id=:i"), {"i": row}) == "failed"
+
+
+async def _reader(db_session):
+    user = uuid4()
+    await db_session.execute(text("INSERT INTO users(id,email,password_hash) VALUES (:i,:e,'x')"),
+                             {"i": user, "e": f"{user}@example.com"})
+    await db_session.commit()
+    return user
+
+
+async def test_adding_a_reference_counts_against_storage(db_session, monkeypatch):
+    from app.api.errors import UploadAdmissionError
+    from app.api.v1.endpoints import chunks
+
+    monkeypatch.setattr(settings, "user_storage_max_mb", 1)
+    user = await _reader(db_session)
+    await db_session.execute(text("""INSERT INTO documents(user_id,filename,original_filename,file_size_bytes)
+        VALUES (:u,'a.pdf','a.pdf',:s)"""), {"u": user, "s": 1024 * 1024})
+    await db_session.commit()
+
+    with pytest.raises(UploadAdmissionError) as refused:
+        await chunks._import_reference(db_session, uuid4(), 1,
+                                       {"resolved_pdf_url": "https://example.test/a.pdf"}, {"id": user})
+    assert refused.value.code == "user_storage_full"
+
+
+async def test_a_url_pdf_counts_its_real_size(db_session, db_session_sync, tmp_path, monkeypatch):
+    from app.api.errors import UploadAdmissionError
+    from app.extraction import pipeline_sync as ps
+
+    monkeypatch.setattr(settings, "user_storage_max_mb", 1)
+    monkeypatch.setattr(ps, "documents_dir", lambda: tmp_path)
+    monkeypatch.setattr(ps, "assets_dir", lambda: tmp_path)
+    monkeypatch.setattr(ps, "ensure_storage_dirs", lambda: None)
+    user = await _reader(db_session)
+    doc = uuid4()
+    await db_session.execute(text("""INSERT INTO documents(id,user_id,filename,original_filename,doc_kind)
+        VALUES (:i,:u,'a.html','a','article')"""), {"i": doc, "u": user})
+    await db_session.commit()
+
+    def adopt(size):
+        ps._adopt_pdf_from_url(db_session_sync, document_id=doc, url="https://example.test/a.pdf", pdf=b"x" * size)
+
+    with pytest.raises(UploadAdmissionError) as refused:
+        adopt(1024 * 1024 + 1)
+    assert ps._sanitize_error_for_user(refused.value) == refused.value.detail
+    assert not (tmp_path / f"{doc}.pdf").exists()
+    db_session_sync.rollback()
+
+    adopt(1024 * 1024)                      # exactly the limit fits
+    assert (tmp_path / f"{doc}.pdf").stat().st_size == 1024 * 1024

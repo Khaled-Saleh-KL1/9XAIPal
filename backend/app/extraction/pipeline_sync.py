@@ -68,9 +68,12 @@ logger = get_logger(__name__)
 
 def _sanitize_error_for_user(exc: Exception) -> str:
     """Turn ugly internal errors into a short, actionable message for the end user."""
+    from app.api.errors import UploadAdmissionError
     from app.services.article_extraction import ArticleExtractionError
     if isinstance(exc, ArabicRoutingError):
         return exc.public_message
+    if isinstance(exc, UploadAdmissionError):
+        return exc.detail
     if isinstance(exc, ArticleExtractionError):
         # Already written to be shown directly — "couldn't fetch", "requires
         # a login", "too large" — not an internal detail to hide.
@@ -1088,6 +1091,22 @@ def _adopt_pdf_from_url(
         staged.unlink(missing_ok=True)
 
 
+def _reserve_url_pdf_storage(session, document_id, size):
+    """A link is added before its size is known. Count the real bytes against the reader's storage before they are
+    published, and commit at once so that no upload waits on the storage lock while the file is being written."""
+    from app.services.documents import STORAGE_LOCK_SQL, STORAGE_USED_SQL, check_storage_room
+
+    if not settings.user_storage_max_mb:
+        return
+    user_id = session.execute(text("SELECT user_id FROM documents WHERE id=:id"), {"id": document_id}).scalar()
+    session.execute(STORAGE_LOCK_SQL, {"key": f"storage:{user_id}"})
+    used = session.execute(text(STORAGE_USED_SQL + " AND id != :id"), {"user": user_id, "id": document_id}).scalar()
+    check_storage_room(used, size)
+    session.execute(text("UPDATE documents SET file_size_bytes=:size WHERE id=:id"), {"size": size, "id": document_id})
+    session.commit()
+    session.execute(text("SELECT id FROM documents WHERE id=:id FOR UPDATE"), {"id": document_id})
+
+
 def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
     from app.services import original_pdfs
 
@@ -1101,6 +1120,8 @@ def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
             and ((documents_dir() / existing["filename"]).is_file() or original_pdfs.remote_exists(document_id))):
         session.commit()
         return
+
+    _reserve_url_pdf_storage(session, document_id, len(pdf))
 
     # documents_dir() name is derived from the id (not a fresh uuid) so the
     # path stays reconstructible from the row alone, the way assets_dir()
