@@ -21,6 +21,8 @@ ran is worthless. These walk the redirect chain themselves, hop by hop,
 re-validating before following each one.
 """
 
+import zlib
+import time
 import asyncio
 import ipaddress
 import socket
@@ -344,3 +346,75 @@ async def safe_send_async(
         await response.aclose()
         current = _next_hop(response, location)
     raise TooManyRedirectsError(f"too many redirects: {url}")
+
+
+# ── Reading a stranger's response ───────────────────────────────────────────
+#
+# httpx unpacks a compressed body one network chunk at a time with no ceiling,
+# so 64 KB on the wire can become gigabytes before a length check runs. These
+# read the bytes as sent and unpack them only up to the caller's limit.
+
+# What to ask a server for: the two encodings unpacked below.
+ACCEPT_ENCODING = "gzip, deflate"
+
+
+class BodyTooLarge(ValueError):
+    def __init__(self, limit: int):
+        super().__init__(f"response body is larger than {limit} bytes")
+        self.limit = limit
+
+
+class _CappedBody:
+    def __init__(self, response: httpx.Response, limit, seconds: float):
+        encoding = response.headers.get("content-encoding", "").strip().lower()
+        if encoding in ("", "identity"):
+            self.unpack = None
+        elif encoding in ("gzip", "x-gzip"):
+            self.unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == "deflate":
+            self.unpack = zlib.decompressobj()
+        else:
+            raise httpx.DecodingError(f"unsupported content encoding: {encoding}")
+        self.limit_for = limit if callable(limit) else lambda _so_far: limit
+        # Each read has its own timeout; this one stops a sender that trickles.
+        self.deadline = time.monotonic() + seconds
+        self.content = bytearray()
+
+    def feed(self, chunk: bytes) -> None:
+        if time.monotonic() > self.deadline:
+            raise httpx.ReadTimeout("the response took too long to arrive")
+        if self.unpack is not None and self.unpack.eof:
+            return                       # zlib would keep every later byte in memory
+        while chunk:
+            if self.unpack is None:
+                self.content += chunk
+                chunk = b""
+            else:
+                room = max(1, self.limit_for(self.content) - len(self.content) + 1)
+                try:
+                    self.content += self.unpack.decompress(chunk, room)
+                except zlib.error as error:
+                    raise httpx.DecodingError(f"unreadable compressed body: {error}") from error
+                chunk = self.unpack.unconsumed_tail
+                if self.unpack.eof:
+                    chunk = b""          # anything after the end of the stream is not part of the body
+            limit = self.limit_for(self.content)
+            if len(self.content) > limit:
+                raise BodyTooLarge(limit)
+
+
+def read_capped(response: httpx.Response, limit, seconds: float = 300.0) -> bytes:
+    """The body of a ``stream=True`` response. ``limit`` is a byte count, or a
+    function of the bytes read so far that returns one."""
+    body = _CappedBody(response, limit, seconds)
+    # As received (no chunk size, which would wait to fill it). Unpacked here when compressed.
+    for chunk in (response.iter_raw() if body.unpack else response.iter_bytes()):
+        body.feed(chunk)
+    return bytes(body.content)
+
+
+async def aread_capped(response: httpx.Response, limit, seconds: float = 300.0) -> bytes:
+    body = _CappedBody(response, limit, seconds)
+    async for chunk in (response.aiter_raw() if body.unpack else response.aiter_bytes()):
+        body.feed(chunk)
+    return bytes(body.content)

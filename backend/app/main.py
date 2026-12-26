@@ -24,6 +24,13 @@ app = FastAPI(
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RateLimitMiddleware, limit_per_minute=settings.rate_limit_per_minute)
 
+from app.core.body_limit import BodyLimitMiddleware
+app.add_middleware(
+    BodyLimitMiddleware,
+    limit=settings.max_request_body_bytes,
+    exempt=tuple(f"/api/v1/{prefix}/{path}" for prefix in ("papers", "documents") for path in ("upload", "import-url")),
+)
+
 from app.core.upload_guard import UploadGuardMiddleware
 app.add_middleware(UploadGuardMiddleware)
 

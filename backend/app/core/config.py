@@ -612,6 +612,19 @@ class Settings(BaseSettings):
     # (client_max_body_size in backend/nginx/9xaipal.conf); raise both or
     # the browser sees nginx's bare 413 page before this value matters.
     max_upload_size_mb: int = 300
+    # Ceiling on the body of every other request (app/core/body_limit.py).
+    max_request_body_bytes: int = 2 * 1024 * 1024
+    # A PDF with more pages than this is not extracted. A 10,000-page book is
+    # the largest this box is designed for (see celery_app's visibility timeout).
+    max_pdf_pages: int = 10_000
+    # Daily ceilings, per user and for the whole box (app/core/quota.py and
+    # services/ingestion.py). 0 turns one off.
+    ai_daily_per_user: int = 500
+    ai_daily_total: int = 3000
+    search_daily_per_user: int = 500
+    search_daily_total: int = 3000
+    imports_daily_per_user: int = 100
+    imports_daily_total: int = 400
     # Hard ceiling on ingestion jobs that are queued or in progress at once
     # (see app/services/ingestion.py::create_ingestion_job) — Celery runs
     # this box's extraction pipeline at --concurrency=1, so this is what

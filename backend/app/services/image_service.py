@@ -36,7 +36,9 @@ import httpx
 from sqlalchemy import text
 
 from app.core.logging import get_logger
-from app.core.net_safety import resolves_to_private_address, safe_async_transport, safe_send_async
+from app.core.net_safety import (
+    ACCEPT_ENCODING, BodyTooLarge, aread_capped, resolves_to_private_address, safe_async_transport, safe_send_async,
+)
 from app.core.paths import research_images_dir
 
 logger = get_logger(__name__)
@@ -123,7 +125,7 @@ async def fetch_image_via_proxy(url: str) -> tuple[bytes, str, str]:
             client,
             "GET",
             url,
-            headers={"User-Agent": "9XAIPal-ImageProxy/1.0"},
+            headers={"User-Agent": "9XAIPal-ImageProxy/1.0", "Accept-Encoding": ACCEPT_ENCODING},
             stream=True,
         )
         try:
@@ -137,14 +139,10 @@ async def fetch_image_via_proxy(url: str) -> tuple[bytes, str, str]:
             if declared_size and declared_size.isdigit() and int(declared_size) > MAX_IMAGE_BYTES:
                 raise ValueError(f"Image too large ({declared_size} bytes > {MAX_IMAGE_BYTES})")
 
-            content_parts: list[bytes] = []
-            total = 0
-            async for chunk in resp.aiter_bytes():
-                total += len(chunk)
-                if total > MAX_IMAGE_BYTES:
-                    raise ValueError(f"Image too large ({total} bytes > {MAX_IMAGE_BYTES})")
-                content_parts.append(chunk)
-            content = b"".join(content_parts)
+            try:
+                content = await aread_capped(resp, MAX_IMAGE_BYTES, REQUEST_TIMEOUT * 3)
+            except BodyTooLarge as e:
+                raise ValueError(f"Image too large (more than {e.limit} bytes)") from e
         finally:
             await resp.aclose()
 
