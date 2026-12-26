@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.connection import async_session_factory
 from app.core.config import Settings, settings
-from app.core import tracing
+from app.core import quota, tracing
 from app.core.client_ip import client_ip
 
 
@@ -192,6 +192,9 @@ async def ask_slot(user_id) -> AsyncIterator[None]:
                 503, "The AI is busy right now. Please try again in a moment.", 10
             ) from None
         try:
+            # Counted only once the answer is really going to be written.
+            if not await quota.take("ai", uid):
+                raise AskBusy(429, quota.DETAIL["ai"], quota.seconds_to_midnight())
             yield
         finally:
             _ask_semaphore.release()

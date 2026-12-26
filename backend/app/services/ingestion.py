@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import InsufficientStorage, JobAlreadyActive, TooManyQueuedJobs, UploadAdmissionError
+from app.core import quota
 from app.core.config import settings
 from app.database.repositories import documents as doc_repo
 from app.database.repositories import chunks as chunk_repo
@@ -99,6 +100,12 @@ async def _reserve_queue_capacity(session: AsyncSession, user_id=None) -> None:
         await session.execute(text('DELETE FROM upload_reservations WHERE id=:id'), {'id':reservation})
 
 
+async def count_import(user_id) -> None:
+    """The daily ceiling on documents sent to extraction. Counted last, when nothing else can refuse the job."""
+    if not await quota.take("imports", user_id):
+        raise UploadAdmissionError("daily_limit", 429, quota.seconds_to_midnight())
+
+
 async def create_ingestion_job(session: AsyncSession, document_id: UUID) -> dict:
     """Atomically reserve queue capacity and create a new ingestion job.
 
@@ -120,6 +127,7 @@ async def create_ingestion_job(session: AsyncSession, document_id: UUID) -> dict
     ).scalar_one_or_none()
     if active is not None:
         raise JobAlreadyActive(str(document_id), active)
+    await count_import(user_id)
     result = await session.execute(
         text("""
             INSERT INTO ingestion_jobs (document_id, status, progress_updated_at)

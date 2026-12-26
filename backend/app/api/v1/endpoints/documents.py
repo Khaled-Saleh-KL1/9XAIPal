@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import quota
 from app.api.deps import get_db, get_settings, get_current_user
 from app.api.arabic_status import document_error_fields
 from app.api.errors import DocumentNotFound, TooManyQueuedJobs
@@ -795,6 +796,11 @@ async def rechunk_paper(
     if not doc:
         raise DocumentNotFound(str(paper_id))
 
+    # Re-chunking runs here in the API process: once a minute per paper is plenty.
+    if not await quota.first_request("rechunk", paper_id, 60):
+        raise HTTPException(status_code=429, detail="This paper was just re-chunked. Try again in a minute.",
+                            headers={"Retry-After": "60"})
+
     extract_path = extracted_dir() / str(paper_id)
     if not extract_path.exists():
         raise HTTPException(
@@ -1368,14 +1374,7 @@ async def regenerate_section_summaries(
     if not doc:
         raise DocumentNotFound(str(paper_id))
 
-    # Fire the Celery task (idempotent inside the summarizer unless force=True)
-    try:
-        generate_section_summaries.delay(str(paper_id), force=force)  # type: ignore[attr-defined]
-    except Exception as e:
-        logger.exception("Failed to dispatch regenerate summaries")
-        raise HTTPException(status_code=500, detail=f"Failed to dispatch summarization task: {e}")
-
-    return {
+    queued = {
         "paper_id": str(paper_id),
         "status": "summarization_queued",
         "message": "High-quality section summarization task has been dispatched. "
@@ -1383,6 +1382,24 @@ async def regenerate_section_summaries(
                    "Poll /progress or check section_summaries table to monitor.",
         "force": force,
     }
+    # A second click while the first is on its way queues nothing more.
+    if not await quota.first_request("summaries", paper_id, 600):
+        return queued
+    try:
+        await quota.spend("ai", current_user["id"])
+    except HTTPException:
+        await quota.forget_request("summaries", paper_id)     # nothing was queued
+        raise
+
+    # Fire the Celery task (idempotent inside the summarizer unless force=True)
+    try:
+        generate_section_summaries.delay(str(paper_id), force=force)  # type: ignore[attr-defined]
+    except Exception as e:
+        await quota.forget_request("summaries", paper_id)
+        logger.exception("Failed to dispatch regenerate summaries")
+        raise HTTPException(status_code=500, detail=f"Failed to dispatch summarization task: {e}")
+
+    return queued
 
 
 @router.post("/{paper_id}/reconstruct-reading-order", status_code=202)
@@ -1408,16 +1425,25 @@ async def trigger_reading_order_reconstruction(
     if not doc:
         raise DocumentNotFound(str(paper_id))
 
-    try:
-        reconstruct_reading_order.delay(str(paper_id))  # type: ignore[attr-defined]
-    except Exception as e:
-        logger.exception("Failed to dispatch reading order reconstruction")
-        raise HTTPException(status_code=500, detail=f"Failed to dispatch task: {e}")
-
-    return {
+    queued = {
         "paper_id": str(paper_id),
         "status": "reconstruction_queued",
         "message": "LLM reading order reconstruction has been started. "
                    "This usually takes 30–90 seconds depending on paper length. "
                    "You can poll the document or check the reading view for the result.",
     }
+    if not await quota.first_request("reading-order", paper_id, 300):
+        return queued
+    try:
+        await quota.spend("ai", current_user["id"])
+    except HTTPException:
+        await quota.forget_request("reading-order", paper_id)     # nothing was queued
+        raise
+    try:
+        reconstruct_reading_order.delay(str(paper_id))  # type: ignore[attr-defined]
+    except Exception as e:
+        await quota.forget_request("reading-order", paper_id)
+        logger.exception("Failed to dispatch reading order reconstruction")
+        raise HTTPException(status_code=500, detail=f"Failed to dispatch task: {e}")
+
+    return queued

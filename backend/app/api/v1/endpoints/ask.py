@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.schemas.limits import MAX_QUESTION
 from app.api.deps import get_db, get_ask_limiter, ask_slot, AskBusy, get_current_user
 from app.api.errors import DocumentNotFound, ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
@@ -38,14 +39,14 @@ MAX_ASK_IMAGES = 4
 
 
 class AskPayload(BaseModel):
-    query: str
+    query: str = Field(max_length=MAX_QUESTION)
     current_sequence_order: Optional[int] = None
     conversation_id: Optional[UUID] = None
 
     # Richer visible context (quality improvement)
     # Allows the model to "see" what the user currently has open in the paper viewer
-    visible_sequence_orders: Optional[list[int]] = None   # e.g. [42, 43, 44, 45]
-    focused_element: Optional[str] = None                 # "figure:7", "table:3", "architecture-diagram", etc.
+    visible_sequence_orders: Optional[list[int]] = Field(None, max_length=2000)   # e.g. [42, 43, 44, 45]
+    focused_element: Optional[str] = Field(None, max_length=200)                 # "figure:7", "table:3", "architecture-diagram", etc.
 
     # How far the reader has actually read, as a sequence_id. Retrieval is
     # clamped to it, so nothing past this point can reach the model and the

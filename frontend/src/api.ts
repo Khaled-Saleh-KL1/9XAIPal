@@ -308,7 +308,7 @@ async function throwForUploadResponse(res: Response, fallback: string): Promise<
     // body not JSON or no detail; keep status-only message
   }
   const code = body?.code === 'QUEUE_FULL' ? 'queue_full' : body?.code;
-  if (code && ['queue_full','user_queue_full','storage_full','service_unavailable'].includes(code)) {
+  if (code && ['queue_full','user_queue_full','storage_full','service_unavailable','daily_limit'].includes(code)) {
     const wait = Math.max(30, Math.min(600, Number(res.headers.get('Retry-After')) || 120));
     throw new QueueFullError(Number(body?.queued) || 0, Number(body?.limit) || 0, body?.message || detail, code as BackpressureCode, wait);
   }

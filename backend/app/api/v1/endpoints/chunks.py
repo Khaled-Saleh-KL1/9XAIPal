@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import quota
 from app.api.deps import get_db, get_current_user
 from app.api.arabic_status import document_error_fields
 from app.core.logging import get_logger
@@ -952,6 +953,7 @@ async def find_reference_on_web(
     if row.get("added_document_id"):
         raise HTTPException(status_code=409, detail="This reference is already in your library.")
 
+    await quota.spend("search", current_user["id"])
     found, query = await find_pdf_on_web(row["raw_text"], row.get("resolved_title"))
     if not found:
         return FindReferenceResponse(found=False, query=query, entry=_entry_out(row))

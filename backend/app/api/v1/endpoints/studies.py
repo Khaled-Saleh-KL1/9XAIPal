@@ -27,6 +27,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.schemas.limits import MAX_QUESTION
 from app.api.deps import get_db, ask_slot, AskBusy, get_current_user
 from app.api.errors import ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
@@ -56,20 +57,20 @@ LIBRARY = "library"
 
 class StudyRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    description: Optional[str] = None
+    description: Optional[str] = Field(None, max_length=5000)
 
 
 class StudyPatch(BaseModel):
     name: Optional[str] = Field(default=None, max_length=120)
-    description: Optional[str] = None
+    description: Optional[str] = Field(None, max_length=5000)
 
 
 class StudyPapersRequest(BaseModel):
-    document_ids: list[UUID]
+    document_ids: list[UUID] = Field(max_length=1000)
 
 
 class ChatRequest(BaseModel):
-    question: str = Field(min_length=1)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION)
     model: Optional[str] = None
     # Which of the scope's conversations this turn continues. None: a new
     # conversation when `new_conversation` is set, else the scope's most
