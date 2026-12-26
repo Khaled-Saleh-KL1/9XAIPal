@@ -137,7 +137,7 @@ def test_the_whole_document_is_asked_for_as_the_command_line_does(reader, pdf, t
 ])
 def test_it_fails_where_the_command_line_fails(reader, pdf, tmp_path, monkeypatch, capsys, broken, reason):
     monkeypatch.setattr(reader_http, "POLL_SECONDS", 0.01)
-    monkeypatch.setenv("MINERU_TASK_RESULT_TIMEOUT_SECONDS", "0.2")
+    monkeypatch.setenv("MINERU_TASK_RESULT_TIMEOUT_SECONDS", "1")
     for name, value in broken.items():
         setattr(reader, name, value)
 
@@ -179,3 +179,9 @@ def test_the_worker_runs_it_as_a_child_under_the_same_limit(reader, pdf, tmp_pat
     reader.statuses, reader.polls = ["processing"], 0
     with pytest.raises(subprocess.TimeoutExpired):
         mineru_client._run_reader(pdf, out, reader.url, None, None, timeout=1.5)
+
+
+@pytest.mark.parametrize("value,seconds", [("0", 3600.0), ("junk", 3600.0), ("5", 5.0)])
+def test_a_useless_time_limit_means_the_default_as_in_the_command_line(monkeypatch, value, seconds):
+    monkeypatch.setenv("MINERU_TASK_RESULT_TIMEOUT_SECONDS", value)
+    assert reader_http._seconds("MINERU_TASK_RESULT_TIMEOUT_SECONDS", 3600.0) == seconds

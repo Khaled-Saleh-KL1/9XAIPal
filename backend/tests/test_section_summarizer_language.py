@@ -122,7 +122,8 @@ def test_arabic_summaries_use_arabic_skeleton_and_repair_model_labels(monkeypatc
     )
     assert stored_sections[0]["prompt_hash"] != english_prompt_hash
     # Sections are stored as unfinished; the run's last statement (not seen by this fake session) lifts the mark.
-    assert stored_sections[0]["prompt_hash"] == overview_values[0]["prompt_hash"] + summarizer.BUILDING
+    assert stored_sections[0]["prompt_hash"].startswith(overview_values[0]["prompt_hash"] + ":")
+    assert stored_sections[0]["prompt_hash"].endswith(summarizer.BUILDING)
     overview_markdown = overview_values[0]["summary_markdown"]
     assert overview_markdown.startswith("### نظرة عامة على العمل:")
     assert "**المساهمة الأساسية:**" in overview_markdown

@@ -15,7 +15,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -36,8 +36,9 @@ from app.llm.ollama_client import hash_prompt
 
 logger = get_logger(__name__)
 
-# Rows of a run that has not finished carry this after their prompt hash: readers leave them out, and the
-# idempotency check does not take them for a finished set.
+# Rows of a run that has not finished carry this after their prompt hash (with the run's own tag before it, so that
+# two runs never finish each other's rows): readers leave them out, and the idempotency check does not take them for a
+# finished set.
 BUILDING = ":building"
 _SLOTS_KEY = "9xaipal:summary-calls"
 _SLOT_TTL_SECONDS = 360          # renewed while the call runs; only a killed worker leaves it to expire
@@ -587,7 +588,7 @@ def generate_and_store_section_summaries_sync(
 
     summaries_created = 0
     failures: list[str] = []
-    building = f"{prompt_hash}{BUILDING}"
+    building = f"{prompt_hash}:{uuid4().hex[:8]}{BUILDING}"
 
     wanted: list[tuple[dict, str]] = []
     for sec in sections:

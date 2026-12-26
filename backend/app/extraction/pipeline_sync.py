@@ -926,6 +926,16 @@ def _finish_ingestion(
     )
     session.commit()
 
+    # Step 6: Record page count, but DO NOT mark complete yet.
+    #
+    # Embeddings, section summaries, and figure descriptions run in downstream
+    # Celery tasks (embed_document → generate_section_summaries), which mark the
+    # document complete once its text and vectors are in place. ⚠ Written before
+    # the hand-off: that task can run at once, and a "processing" written after
+    # it would close the paper for good.
+    update_document_status_sync(session, document_id, "processing", page_count=page_count)
+    session.commit()
+
     if skip:
         logger.info(
             f"[paper-only] Skipping embeddings for document {document_id} ({reason}); "
@@ -940,17 +950,6 @@ def _finish_ingestion(
         session.commit()
         from app.workers.tasks import embed_document
         embed_document.delay(str(document_id))  # type: ignore[attr-defined]
-
-    # Step 6: Record page count, but DO NOT mark complete yet.
-    #
-    # Embeddings, section summaries, and figure descriptions all run in
-    # downstream Celery tasks (embed_document → generate_section_summaries).
-    # The document becomes "complete" when generate_section_summaries starts
-    # (the text and vectors are in place; summaries arrive behind it).
-    # Marking it complete here was the bug that made the UI report "done"
-    # while the worker was still embedding and describing figures.
-    update_document_status_sync(session, document_id, "processing", page_count=page_count)
-    session.commit()
 
     logger.info(
         f"Pipeline sync extraction+chunking done for document {document_id}: "

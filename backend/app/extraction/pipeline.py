@@ -104,17 +104,14 @@ async def run_pipeline(
             await session.commit()
             logger.info(f"Linked {len(asset_map)} assets for document {document_id}")
 
-        # Step 5: Dispatch embedding generation to Celery
+        # Step 5: Embedding generation goes to Celery (dispatched below)
         await update_job_status(session, job_id, JobStatus.EMBEDDING)
         await session.commit()
 
-        from app.workers.tasks import embed_document
-        embed_document.delay(str(document_id))  # type: ignore[attr-defined]
-
         # Step 6: Record page count, but DO NOT mark complete yet — embedding,
         # section summaries, and figure descriptions still run downstream. The
-        # document becomes "complete" when generate_section_summaries starts,
-        # once the text and vectors are in place.
+        # downstream task marks the document "complete" once the text and vectors
+        # are in place; this is written before the hand-off so it cannot undo that.
         page_count = get_page_count(pdf_path)
         await session.execute(
             text("""
@@ -125,6 +122,9 @@ async def run_pipeline(
             {"pc": page_count, "id": document_id},
         )
         await session.commit()
+
+        from app.workers.tasks import embed_document
+        embed_document.delay(str(document_id))  # type: ignore[attr-defined]
 
         logger.info(
             f"Pipeline extraction+chunking done for document {document_id}: "

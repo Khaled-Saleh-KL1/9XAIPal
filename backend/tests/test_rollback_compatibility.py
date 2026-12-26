@@ -305,3 +305,19 @@ with sync_session_factory() as session:
         result = subprocess.run([sys.executable,str(script),str(doc),str(tmp_path/'staged.pdf')], **python_subprocess_options(backend_dir=target/'backend', env=dict(os.environ, STORAGE_ROOT=str(storage))), capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
         assert (storage/'documents'/f'{doc}.pdf').read_bytes() == b'%PDF-'
+
+
+def test_the_deploy_workflow_stages_everything_the_rollback_helper_needs(tmp_path):
+    """The workflow copies the new tree's files aside before restoring the old one; a file it forgets stops the
+    rollback with the site down. Runs those very lines, then the helper against the previous release."""
+    workflow = (ROOT / '.github/workflows/deploy.yml').read_text()
+    lines = [line.strip() for line in workflow.splitlines()]
+    start = next(i for i, line in enumerate(lines) if line.startswith('COMPAT_TREE=$(mktemp'))
+    staging = [line for line in lines[start + 1:] if line.startswith(('mkdir -p "$COMPAT_TREE', 'cp "$DEPLOY_DIR'))]
+    compat, target = tmp_path / 'compat', tmp_path / 'old'
+    subprocess.run(['bash', '-euc', '\n'.join(staging)], check=True,
+                   env=dict(os.environ, COMPAT_TREE=str(compat), DEPLOY_DIR=str(ROOT)))
+    target.mkdir()
+    extract_pre_split_tree(target, PRE_SPEED_REVISION)
+    subprocess.run([sys.executable, str(compat / 'scripts/prepare-celery-rollback.py'), str(compat), str(target)],
+                   check=True, **python_subprocess_options())

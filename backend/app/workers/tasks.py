@@ -730,6 +730,13 @@ def embed_document(self, document_id: str, force: bool = False) -> dict:
     try:
         with sync_session() as session:
             count = embed_document_chunks_sync(session, doc_uuid, force=force)
+            # The text and vectors are in place: the reader can open the paper
+            # now, not when the summaries get their turn in the queue.
+            if not force:
+                try:
+                    _publish_if_waiting(session, doc_uuid)
+                except Exception:
+                    logger.exception(f"[celery] Could not mark {document_id} complete; the summary task will")
     except Exception as exc:
         logger.exception(f"[celery] embed_document failed document={document_id}: {exc}")
         try:
@@ -760,25 +767,14 @@ def embed_document(self, document_id: str, force: bool = False) -> dict:
         # A repair changes vectors only; summaries and figure descriptions are
         # independent, prompt-hash-cached data and must not be regenerated.
         return {"document_id": document_id, "embedded": count, "forced": True}
-    # Fire the high-quality section summarization pass (personal quality-first mode).
-    # That task marks the document "complete" as it starts, so the reader does not
-    # wait for the summaries. If we cannot dispatch it, mark complete here as a
-    # fallback so a paper never gets stuck in "processing" forever.
     try:
         from app.workers.tasks import generate_section_summaries
         generate_section_summaries.delay(document_id)  # type: ignore[attr-defined]
         logger.info(f"[celery] Dispatched generate_section_summaries for {document_id}")
     except Exception:
         logger.exception(
-            f"[celery] Failed to dispatch generate_section_summaries for {document_id} "
-            "(non-fatal) — marking document complete after embeddings"
+            f"[celery] Failed to dispatch generate_section_summaries for {document_id} (non-fatal)"
         )
-        try:
-            with sync_session() as session:
-                _mark_document_and_job_complete(session, doc_uuid)
-                session.commit()
-        except Exception:
-            logger.exception(f"[celery] Fallback completion failed for {document_id}")
 
     return {"document_id": document_id, "embedded": count}
 

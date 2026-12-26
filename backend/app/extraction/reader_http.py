@@ -28,9 +28,10 @@ class ReaderError(Exception):
 
 def _seconds(name: str, default: float) -> float:
     try:
-        return float(os.environ[name])
+        value = float(os.environ[name])
     except (KeyError, ValueError):
         return default
+    return value if value >= 1.0 else default           # as the command line: under a second is ignored
 
 
 def _detail(response: httpx.Response) -> str:

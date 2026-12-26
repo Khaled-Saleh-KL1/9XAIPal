@@ -44,7 +44,7 @@ provider credentials, recovery and handwritten-confirmation limits.
 | Embeddings | ✗ whole-document; ✅ figure-only when enabled | ✅ (unless paper-only skips them) |
 | Section summaries | ✗ | ✅ |
 | VLM figure descriptions | background, when enabled | ✅ |
-| Complete after | **chunking** | embeddings, as `generate_section_summaries` starts |
+| Complete after | **chunking** | embeddings (`embed_document`) |
 
 Under `fast` a paper is readable once its selected extractor and the chunker finish; nothing stands between
 dropping a PDF and reading it. Everything the model needs is derived at question time by
@@ -273,10 +273,10 @@ matching downstream task.
      `generate_section_summaries.delay(document_id)`, the chain is re-attached here.
 4. `UPDATE documents SET status='processing', page_count=<pypdf count>`.
 
-⚠ **On the full chain the pipeline does NOT mark the document complete.** Completion is set as
-`generate_section_summaries` starts ([`workers/tasks.py`](../../backend/app/workers/tasks.py),
-`_publish_if_waiting`), when the text and vectors are in place: the reader does not wait for the
-summaries. Until a set of summaries is finished its rows carry `:building` after their prompt hash,
+⚠ **On the full chain the pipeline does NOT mark the document complete.** `embed_document` does
+so once the vectors are stored ([`workers/tasks.py`](../../backend/app/workers/tasks.py),
+`_publish_if_waiting`); on the paper-only path `generate_section_summaries` does as it starts. The
+reader does not wait for the summaries. Until a set of summaries is finished its rows carry `:building` after their prompt hash,
 and readers leave them out. Section calls run `SUMMARY_MAX_CONCURRENCY` at a time across all worker
 processes, stored in reading order, and a 429 is waited out.
 

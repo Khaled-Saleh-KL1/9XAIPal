@@ -6,6 +6,8 @@
   overview arrive behind it, and a half-written set is never used in answers.
 - Section summaries are written up to three at a time for the whole server (`SUMMARY_MAX_CONCURRENCY`), with the
   same model calls and order as before, and wait and retry when the provider says it is rate limited.
+- Fixed: the automatic rollback after a failed deploy stopped before restoring anything, because one file it needs
+  was not set aside.
 - Extraction talks to the reader over HTTP instead of starting its command-line tool for every batch of pages (about
   5 seconds less per batch); the request and the files are the same.
 - Limits against overloading the server, far above normal reading: request and download sizes, pages per PDF

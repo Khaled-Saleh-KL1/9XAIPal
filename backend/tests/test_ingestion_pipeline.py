@@ -5,6 +5,9 @@ from unittest.mock import MagicMock, patch
 from pathlib import Path
 from uuid import uuid4
 
+from app.database.connection import sync_session
+from app.workers.tasks import _publish_if_waiting
+
 from sqlalchemy import text
 from app.extraction.pipeline_sync import run_pipeline_sync
 from app.extraction.mineru_client import MinerUError
@@ -453,3 +456,65 @@ def test_run_pipeline_book_still_runs_full_chain(
         text("SELECT status FROM ingestion_jobs WHERE id = :id"), {"id": job_id}
     )
     assert res.scalar_one() == "embedding"
+
+
+def test_a_downstream_task_that_finishes_at_once_is_not_undone(
+    db_session_sync,
+    tmp_path,
+):
+    """The next task can run before this one returns; nothing written after the hand-off may close the paper."""
+    doc_id = uuid4()
+    job_id = uuid4()
+    pdf_path = tmp_path / "book.pdf"
+    pdf_path.write_text("fake pdf content")
+
+    db_session_sync.execute(
+        text(
+            "INSERT INTO documents (id, filename, original_filename, status, doc_kind) "
+            "VALUES (:id, 'book.pdf', 'book.pdf', 'queued', 'book')"
+        ),
+        {"id": doc_id},
+    )
+    db_session_sync.execute(
+        text(
+            "INSERT INTO ingestion_jobs (id, document_id, status) "
+            "VALUES (:id, :doc_id, 'queued')"
+        ),
+        {"id": job_id, "doc_id": doc_id},
+    )
+    db_session_sync.commit()
+
+    fake_extracted_dir = tmp_path / "extracted"
+    fake_extracted_dir.mkdir()
+    fake_md = fake_extracted_dir / "output.md"
+    fake_md.write_text("# Chapter One\nSome prose in the first chapter.\n")
+
+    with patch("app.extraction.pipeline_sync.extract_pdf_sync", return_value=(fake_extracted_dir, "mineru")), \
+         patch("app.extraction.pipeline_sync.find_markdown_output", return_value=fake_md), \
+         patch("app.extraction.pipeline_sync.find_images", return_value=[]), \
+         patch("app.workers.tasks.embed_document.delay") as mock_embed_delay:
+
+        def next_task(_document_id):
+            with sync_session() as other:
+                _publish_if_waiting(other, doc_id)
+
+        mock_embed_delay.side_effect = next_task
+
+        run_pipeline_sync(
+            db_session_sync,
+            document_id=doc_id,
+            job_id=job_id,
+            pdf_path=pdf_path,
+        )
+
+        mock_embed_delay.assert_called_once_with(str(doc_id))
+
+    res = db_session_sync.execute(
+        text("SELECT status FROM documents WHERE id = :id"), {"id": doc_id}
+    )
+    assert res.scalar_one() == "complete"
+
+    res = db_session_sync.execute(
+        text("SELECT status FROM ingestion_jobs WHERE id = :id"), {"id": job_id}
+    )
+    assert res.scalar_one() == "complete"

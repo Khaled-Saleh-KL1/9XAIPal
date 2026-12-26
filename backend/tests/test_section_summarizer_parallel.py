@@ -192,7 +192,7 @@ def test_a_run_that_died_half_way_is_done_again(db_session_sync, monkeypatch):
 
 
 def test_a_paper_extracted_again_meanwhile_stops_the_run(db_session_sync, monkeypatch):
-    model = Model(delay=0)
+    model = Model(delay=0.2)   # slow enough that the run notices before the rest are sent
     document_id = _document(db_session_sync, 8)
 
     def replaced(messages, **kwargs):
@@ -253,3 +253,36 @@ def test_late_summaries_do_not_close_a_newer_extraction(db_session_sync, monkeyp
     _task(monkeypatch, lambda *_a, **_k: {"created": 0})         # a redelivery of the old task
     tasks.generate_section_summaries.run(str(document_id))
     assert _status(document_id) == ("processing", "queued")
+
+
+def test_a_run_lifts_the_mark_only_from_its_own_rows(db_session_sync, monkeypatch):
+    document_id = _document(db_session_sync, 2)
+    model = Model(delay=0)
+
+    def with_another_run(messages, **kwargs):
+        if messages[-1]["content"].startswith("## "):
+            with sync_session() as other:        # a second run has stored a section meanwhile
+                other.execute(text("UPDATE section_summaries SET prompt_hash = 'x:other:building' "
+                                   "WHERE document_id = :d AND sequence_start = 2"), {"d": document_id})
+                other.commit()
+        return model(messages, **kwargs)
+
+    monkeypatch.setattr(summarizer, "chat_sync", with_another_run)
+    _run(db_session_sync, document_id)
+
+    hashes = [r["prompt_hash"] for r in _rows(db_session_sync, document_id)]
+    assert [h for h in hashes if h.endswith("building")] == ["x:other:building"]
+
+
+def test_the_paper_is_readable_when_its_vectors_are_stored_not_when_summaries_get_a_turn(db_session_sync, monkeypatch):
+    document_id = _document(db_session_sync, 1)
+    at_dispatch = []
+    monkeypatch.setattr(tasks.sync_engine, "dispose", lambda: None)
+    monkeypatch.setattr(tasks, "embed_document_chunks_sync", lambda *_a, **_k: 2)
+    monkeypatch.setattr(tasks, "embed_document_search_vector_sync", lambda *_a: False)
+    monkeypatch.setattr(tasks.generate_section_summaries, "delay",
+                        lambda *_a: at_dispatch.append(_status(document_id)))
+
+    tasks.embed_document.apply(args=(str(document_id),), throw=True).get()
+
+    assert at_dispatch == [("complete", "complete")]
