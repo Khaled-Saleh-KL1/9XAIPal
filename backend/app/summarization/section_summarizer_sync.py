@@ -707,6 +707,13 @@ def generate_and_store_section_summaries_sync(
         ov_plain = re.sub(r"#{1,6}\s+", "", ov_content)
         ov_plain = re.sub(r"\n{3,}", "\n\n", ov_plain).strip()
 
+        # The paper is readable by now, so it may have been extracted again during the overview call. The overview
+        # names no source chunks, so ask about the sections it was made from.
+        if not all(_chunks_still_there(session, sec) for sec, _ in wanted):
+            session.rollback()
+            logger.info(f"[summarizer] Chunks of {document_id} were replaced; stopping")
+            return {"skipped": True, "reason": "chunks_replaced"}
+
         # Store the paper overview as level 0 with a stable section_id
         if ov_content:
             session.execute(

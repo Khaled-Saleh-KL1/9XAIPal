@@ -3,7 +3,8 @@
 ## Unreleased
 
 - A paper on the full chain can be read as soon as its text and search index are ready; section summaries and the
-  overview arrive behind it, and a half-written set is never used in answers.
+  overview arrive behind it, and a half-written set is never used in answers. Until then an overview
+  question is answered from the paper's text.
 - Section summaries are written up to three at a time for the whole server (`SUMMARY_MAX_CONCURRENCY`), with the
   same model calls and order as before, and wait and retry when the provider says it is rate limited.
 - Fixed: the automatic rollback after a failed deploy stopped before restoring anything, because one file it needs

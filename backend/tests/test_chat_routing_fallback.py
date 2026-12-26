@@ -167,3 +167,33 @@ async def test_english_refusal_sentence_remains_unchanged(
     )
 
     assert prep.messages[0]["content"] == LOCAL_SYSTEM_PROMPT + "\n\n" + DIAGRAM_INSTRUCTIONS
+
+
+@pytest.mark.asyncio
+async def test_overview_before_the_summaries_exist_answers_from_the_paper_itself(
+    monkeypatch, ask_dependencies
+):
+    """A paper can be opened while its summaries are still being written."""
+    monkeypatch.setattr(
+        orchestrator, "route_prompt",
+        AsyncMock(return_value=RouterDecision("OVERVIEW", "wants an overview", 0.9)),
+    )
+    monkeypatch.setattr(orchestrator, "build_overview_context", AsyncMock(
+        return_value={"paper_overview": None, "section_summaries": [], "total": 0}
+    ))
+    monkeypatch.setattr(orchestrator, "build_global_context", AsyncMock(
+        return_value={"chunks": [_chunk("GLOBAL RETRIEVED PAPER EVIDENCE")], "assets": []}
+    ))
+
+    prep = await orchestrator._prepare_ask(
+        None,
+        user_id=uuid4(),
+        prompt="Give me an overview of this paper",
+        document_id=uuid4(),
+        document={"strict_scope": True, "filename": "paper.pdf"},
+    )
+
+    assert prep.decision.context_type == "GLOBAL"
+    assert prep.route_fallback == "overview_without_summaries"
+    assert "GLOBAL RETRIEVED PAPER EVIDENCE" in prep.messages[-1]["content"]
+    assert "No pre-computed section summaries" not in prep.messages[-1]["content"]

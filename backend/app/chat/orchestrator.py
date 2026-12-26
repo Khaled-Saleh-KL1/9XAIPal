@@ -91,8 +91,8 @@ class _AskPrep:
     agent_steps: list[dict] = field(default_factory=list)
 
 
-def _fallback_local_to_global(prep: _AskPrep, reason: str) -> None:
-    """Replace a LOCAL decision when no usable local paper context exists."""
+def _fallback_to_global(prep: _AskPrep, reason: str) -> None:
+    """Replace a LOCAL or OVERVIEW decision when it has no paper context to offer."""
     decision = prep.decision
     prep.route_fallback = reason
     prep.decision = RouterDecision(
@@ -219,7 +219,7 @@ async def _prepare_ask(
         and not is_sub_thread
         and not has_current_position
     ):
-        _fallback_local_to_global(prep, "local_without_position")
+        _fallback_to_global(prep, "local_without_position")
         decision = prep.decision
         logger.info("ASK[local-fallback] no current position; using GLOBAL retrieval")
 
@@ -268,9 +268,19 @@ async def _prepare_ask(
                         len(local_chunks), len(image_paths), len(paper_block),
                     )
                 else:
-                    _fallback_local_to_global(prep, "local_context_empty")
+                    _fallback_to_global(prep, "local_context_empty")
                     decision = prep.decision
                     logger.info("ASK[local-fallback] local context had no usable text; using GLOBAL retrieval")
+
+            overview = None
+            if decision.context_type == "OVERVIEW" and document_id:
+                overview = await build_overview_context(
+                    session, document_id=document_id, max_sequence_id=max_sequence_id,
+                )
+                if not overview["total"]:
+                    # A paper can be read before its summaries are written: answer from the paper itself.
+                    _fallback_to_global(prep, "overview_without_summaries")
+                    decision = prep.decision
 
             if decision.context_type == "GLOBAL" and document_id:
                 ctx = await build_global_context(
@@ -294,9 +304,7 @@ async def _prepare_ask(
             elif decision.context_type == "OVERVIEW" and document_id:
                 # High-quality path: use pre-computed hierarchical summaries.
                 # No vector search. Ordered by document structure.
-                ctx = await build_overview_context(
-                    session, document_id=document_id, max_sequence_id=max_sequence_id,
-                )
+                ctx = overview
                 paper_block = format_overview_context(ctx)
                 # Citations come from the source_chunk_ids stored on each summary
                 citations.extend(citations_from_overview(ctx))

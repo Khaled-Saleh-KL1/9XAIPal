@@ -277,7 +277,9 @@ matching downstream task.
 so once the vectors are stored ([`workers/tasks.py`](../../backend/app/workers/tasks.py),
 `_publish_if_waiting`); on the paper-only path `generate_section_summaries` does as it starts. The
 reader does not wait for the summaries. Until a set of summaries is finished its rows carry `:building` after their prompt hash,
-and readers leave them out. Section calls run `SUMMARY_MAX_CONCURRENCY` at a time across all worker
+and readers leave them out; until then an overview question is answered from the paper's text (route fallback
+`overview_without_summaries`). The paper can be extracted again meanwhile: a run whose chunks were replaced stops,
+also after its overview call. Section calls run `SUMMARY_MAX_CONCURRENCY` at a time across all worker
 processes, stored in reading order, and a 429 is waited out.
 
 The fast path is the one exception: it sets `embedding_mode='skipped'` (reason `fast_ingest`),

@@ -209,6 +209,26 @@ def test_a_paper_extracted_again_meanwhile_stops_the_run(db_session_sync, monkey
     assert not _rows(db_session_sync, document_id)
 
 
+def test_an_overview_that_returns_after_the_paper_was_extracted_again_is_not_stored(db_session_sync, monkeypatch):
+    """The paper is readable while its summaries are written, so it can be extracted again during the overview call."""
+    model = Model(delay=0)
+    document_id = _document(db_session_sync, 3)
+
+    def replaced_during_overview(messages, **kwargs):
+        if messages[-1]["content"].startswith("## "):
+            with sync_session() as other:
+                other.execute(text("DELETE FROM section_summaries WHERE document_id = :d"), {"d": document_id})
+                other.execute(text("DELETE FROM chunks WHERE document_id = :d"), {"d": document_id})
+                other.commit()
+        return model(messages, **kwargs)
+
+    monkeypatch.setattr(summarizer, "chat_sync", replaced_during_overview)
+    result = _run(db_session_sync, document_id)
+
+    assert result == {"skipped": True, "reason": "chunks_replaced"}
+    assert not _rows(db_session_sync, document_id)
+
+
 def _task(monkeypatch, summarize):
     monkeypatch.setattr(tasks.sync_engine, "dispose", lambda: None)
     monkeypatch.setattr(tasks, "generate_and_store_section_summaries_sync", summarize)
