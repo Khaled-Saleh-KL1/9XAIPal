@@ -6,6 +6,7 @@ picture, so text nobody can see is still never taken in: its cut-out is blank.""
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 import unicodedata
@@ -15,10 +16,12 @@ from typing import Callable
 import fitz  # PyMuPDF
 
 from app.core.logging import get_logger
+from app.extraction import render
 
 logger = get_logger(__name__)
 
 MAX_PIECES = 60                  # per run of the reader
+MAX_WORDS = 20_000               # per page; a dense page has a few thousand, and comparing costs words x boxes
 DPI = 200
 SHEET = fitz.Rect(0, 0, 595, 842)
 TOP, SIDE, GAP = 86, 36, 32      # the reader drops what sits at the very top as a running header
@@ -130,7 +133,7 @@ def _draw_sheets(document, first: int, pieces: list, path: Path) -> list[tuple]:
     for piece in pieces:
         offset, box, _ = piece
         page = document[first + offset]
-        pix = page.get_pixmap(matrix=fitz.Matrix(DPI / 72, DPI / 72), clip=box & page.rect, alpha=False)
+        pix = page.get_pixmap(matrix=render.matrix(box & page.rect, DPI / 72), clip=box & page.rect, alpha=False)
         grey = fitz.Pixmap(fitz.csGRAY, pix).samples
         if not grey or max(grey) - min(grey) < MIN_CONTRAST:
             continue                                    # nothing to see there
@@ -183,12 +186,24 @@ def _merge(entries: list, found: list, sizes: list) -> list:
         above = [i for i in here if not _after(merged[i]["bbox"], box)
                  and merged[i]["bbox"][0] < box[2] and merged[i]["bbox"][2] > box[0]]
         below = [i for i in here if _after(merged[i]["bbox"], box)]
+        later = [i for i, e in enumerate(merged) if isinstance(e.get("page_idx"), int) and e["page_idx"] > page]
         if above:
             at = max(above, key=lambda i: merged[i]["bbox"][1]) + 1
         else:
-            at = below[0] if below else here[-1] + 1 if here else len(merged)
+            at = below[0] if below else here[-1] + 1 if here else later[0] if later else len(merged)
         merged.insert(at, entry)
     return merged
+
+
+def _replace(path: Path, text: str) -> None:
+    """Swap in the new content in one step, so a failure or a kill never leaves half a file."""
+    handle, temporary = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def take(pdf_path: Path, out_dir: Path, first: int, last: int, read: Callable[[Path, Path], None]) -> int:
@@ -212,7 +227,10 @@ def take(pdf_path: Path, out_dir: Path, first: int, last: int, read: Callable[[P
                     continue
                 page = document[number]
                 # Text comes back in the unturned page's space; the reader's boxes are on the page as shown.
-                words = [(fitz.Rect(w[:4]) * page.rotation_matrix, w[4]) for w in page.get_text("words")]
+                raw = page.get_text("words")
+                if len(raw) > MAX_WORDS:
+                    continue
+                words = [(fitz.Rect(w[:4]) * page.rotation_matrix, w[4]) for w in raw]
                 for box, text in _skipped(words, covered.get(offset, []), art.get(offset, [])):
                     pieces.append((offset, box, text))
                 if len(pieces) >= MAX_PIECES:
@@ -228,7 +246,7 @@ def take(pdf_path: Path, out_dir: Path, first: int, last: int, read: Callable[[P
                 second = _content_list(again)
                 found = _read_back(json.loads(second.read_text(encoding="utf-8")), slots) if second else []
         if found:
-            content.write_text(json.dumps(_merge(entries, found, sizes), ensure_ascii=False), encoding="utf-8")
+            _replace(content, json.dumps(_merge(entries, found, sizes), ensure_ascii=False))
         return len(found)
     except Exception as error:
         logger.warning(f"[second-look] skipped: {type(error).__name__}: {error}")

@@ -5,10 +5,25 @@ from uuid import UUID
 from pathlib import Path
 from typing import Optional
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.errors import UploadAdmissionError
+from app.core.config import settings
 from app.core.paths import documents_dir
 from app.database.repositories import documents as doc_repo
+
+
+# One lock per reader, so two documents added at once cannot both take the last space.
+STORAGE_LOCK_SQL = text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))")
+STORAGE_USED_SQL = "SELECT coalesce(sum(file_size_bytes),0) FROM documents WHERE user_id=:user"
+
+
+def check_storage_room(used: int, incoming: int) -> None:
+    """An article's size is not known when it is added, so it is refused only once the storage is full; the real
+    size is checked when a link turns out to be a PDF (pipeline_sync._commit_url_pdf)."""
+    if settings.user_storage_max_mb and used + max(incoming, 1) > settings.user_storage_max_mb * 1024**2:
+        raise UploadAdmissionError("user_storage_full", 413, 3600)
 
 
 async def create_document(
@@ -22,7 +37,11 @@ async def create_document(
     source_url: Optional[str] = None,
     title: Optional[str] = None,
 ) -> dict:
-    """Create a document record (``title`` when the display name is already known)."""
+    """Create a document record (``title`` when the display name is already known), if the reader has room."""
+    if settings.user_storage_max_mb:
+        await session.execute(STORAGE_LOCK_SQL, {"key": f"storage:{user_id}"})
+        used = await session.scalar(text(STORAGE_USED_SQL), {"user": user_id})
+        check_storage_room(used, file_size_bytes or 0)
     return await doc_repo.create_document(
         session,
         user_id=user_id,

@@ -16,7 +16,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, ask_slot, AskBusy, get_current_user
+from app.schemas.limits import MAX_PASSAGE, MAX_QUESTION
+from app.api.deps import get_db, ai_slot, AskBusy, get_current_user
 from app.api.errors import DocumentNotFound, ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
 from app.chat.agent_tools import wants_outside_context
@@ -49,14 +50,14 @@ class NoteAnchor(BaseModel):
     kind: str = "text"
     sequence_id: int
     chunk_id: Optional[UUID] = None
-    quote: Optional[str] = None
+    quote: Optional[str] = Field(None, max_length=MAX_PASSAGE)
     # As served to the browser through the paper-asset endpoint. Stripped back
     # to a storage-relative path before it reaches the model.
-    image_url: Optional[str] = None
+    image_url: Optional[str] = Field(None, max_length=2048)
 
 
 class NoteRequest(BaseModel):
-    question: str = Field(min_length=1)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION)
     anchor: NoteAnchor
     # Set when continuing an existing note rather than starting a new one.
     parent_note_id: Optional[UUID] = None
@@ -345,6 +346,7 @@ async def create_note_stream(
             t for t in await note_repo.get_note_thread(db, payload.parent_note_id)
             if t["id"] != note_id
         ]
+    await db.commit()       # the request's session lives as long as the stream: give its connection back first
 
     def sse(event: dict) -> str:
         return _serialize_sse_event(event)
@@ -352,7 +354,7 @@ async def create_note_stream(
     async def event_stream():
         yield sse({"type": "created", "note_id": str(note_id)})
         try:
-            async with ask_slot(current_user["id"]):
+            async with ai_slot(current_user["id"]):
                 answer = ""
                 model = ""
                 retrieval_mode = None

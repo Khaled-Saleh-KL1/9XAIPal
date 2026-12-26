@@ -8,6 +8,12 @@ from sqlalchemy import text
 
 from app.core import tracing
 
+
+@pytest.fixture(autouse=True)
+def countable_pages(monkeypatch):
+    """These runs use stand-in files with the reader mocked; the page cap has its own tests."""
+    monkeypatch.setattr("app.extraction.pipeline_sync.check_page_count", lambda path: None)
+
 EXPECTED = {
     "app.extraction.pipeline_sync": {
         "run_pipeline_sync": ("ingest.pdf", "CHAIN"), "run_article_pipeline_sync": ("ingest.article", "CHAIN"),

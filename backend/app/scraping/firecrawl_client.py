@@ -20,6 +20,7 @@ only the one URL.
 from html import escape as _escape
 import httpx
 
+from app.core.net_safety import CappedTransport
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.scraping.errors import FetchProviderError
@@ -64,7 +65,7 @@ def fetch_html(url: str) -> tuple[str, str, bool]:
         raise FetchProviderError("Firecrawl not configured (FIRECRAWL_API_KEY unset)")
 
     try:
-        with httpx.Client(timeout=_TIMEOUT) as client:
+        with httpx.Client(timeout=_TIMEOUT, transport=CappedTransport(20 * 1024 * 1024)) as client:
             response = client.post(
                 _SCRAPE_URL,
                 json={"url": url, "formats": ["html"]},

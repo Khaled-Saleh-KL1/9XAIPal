@@ -3,13 +3,16 @@ flashcards, or CSV. The POST path is synchronous; the frontend shows a
 waiting/progress screen while the authenticated response is being built.
 """
 
+import asyncio
 import re
+from contextlib import asynccontextmanager
 from typing import Literal, Optional
 from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_current_user
@@ -24,6 +27,35 @@ from app.services.export import (
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+# An export is built in memory, so the notes that go into one have a ceiling, and only two are built at a time.
+MAX_EXPORT_NOTE_BYTES = 50 * 1024 * 1024
+_exports = asyncio.Semaphore(2)
+
+
+@asynccontextmanager
+async def _export_turn(db: AsyncSession):
+    """One of the two places for building an export out of notes. Not for the lists that wait on Semantic Scholar."""
+    await db.commit()                 # hold no database connection while waiting
+    try:
+        async with asyncio.timeout(30):
+            await _exports.acquire()
+    except TimeoutError:
+        raise HTTPException(503, "The server is busy exporting. Please try again in a moment.",
+                            headers={"Retry-After": "10"}) from None
+    try:
+        yield
+    finally:
+        _exports.release()
+
+
+async def _check_note_size(session: AsyncSession, documents: list[dict]) -> None:
+    size = await session.scalar(text("""
+        SELECT coalesce((SELECT sum(octet_length(n::text)) FROM paper_notes n WHERE n.document_id = ANY(:ids)), 0)
+             + coalesce((SELECT sum(octet_length(p::text)) FROM personal_notes p WHERE p.document_id = ANY(:ids)), 0)
+    """), {"ids": [doc["id"] for doc in documents]})
+    if size > MAX_EXPORT_NOTE_BYTES:
+        raise HTTPException(413, "These notes are too large to export at once. Select fewer papers.")
 
 
 class ExportRequest(BaseModel):
@@ -121,43 +153,46 @@ async def export_selected(
         await _resolve_pending(db, documents)
         return _attachment(to_library_csv(documents), "library.csv", "text/csv")
 
-    qa_notes = await note_repo.list_all_notes_for_user(db, current_user["id"])
-    if payload.format == "anki":
-        tsv = to_anki_tsv(_notes_for_documents(qa_notes, documents))
-        if not tsv:
-            # A 0-byte flashcards.txt downloading silently is not an export,
-            # it is a mystery. Say what would make cards exist.
-            raise HTTPException(
-                status_code=422,
-                detail="No flashcards to export: none of the selected papers have Q&A notes yet. "
-                       "Ask questions in the reader and each answer becomes a card.",
+    async with _export_turn(db):
+        await _check_note_size(db, documents)
+        ids = [doc["id"] for doc in documents]
+        qa_notes = await note_repo.list_all_notes_for_user(db, current_user["id"], ids)
+        if payload.format == "anki":
+            tsv = to_anki_tsv(_notes_for_documents(qa_notes, documents))
+            if not tsv:
+                # A 0-byte flashcards.txt downloading silently is not an export,
+                # it is a mystery. Say what would make cards exist.
+                raise HTTPException(
+                    status_code=422,
+                    detail="No flashcards to export: none of the selected papers have Q&A notes yet. "
+                           "Ask questions in the reader and each answer becomes a card.",
+                )
+            return _attachment(tsv, "flashcards.txt", "text/plain")
+
+        personal_notes = await personal_repo.list_all_personal_notes_for_user(db, current_user["id"], ids)
+        notes_by_doc: dict[str, list[dict]] = {}
+        for note in _notes_for_documents(qa_notes, documents):
+            notes_by_doc.setdefault(str(note["document_id"]), []).append(note)
+        personal_by_doc: dict[str, list[dict]] = {}
+        for note in _notes_for_documents(personal_notes, documents):
+            personal_by_doc.setdefault(str(note["document_id"]), []).append(note)
+
+        # One paper -> the .md itself. A ZIP that has to be opened to reach the
+        # single file inside it is friction with no benefit; the container only
+        # earns its place once there is more than one file to hold.
+        if len(documents) == 1:
+            doc = documents[0]
+            doc_id = str(doc["id"])
+            return _attachment(
+                to_markdown_note(doc, notes_by_doc.get(doc_id, []), personal_by_doc.get(doc_id, [])),
+                markdown_filename(doc),
+                "text/markdown",
             )
-        return _attachment(tsv, "flashcards.txt", "text/plain")
-
-    personal_notes = await personal_repo.list_all_personal_notes_for_user(db, current_user["id"])
-    notes_by_doc: dict[str, list[dict]] = {}
-    for note in _notes_for_documents(qa_notes, documents):
-        notes_by_doc.setdefault(str(note["document_id"]), []).append(note)
-    personal_by_doc: dict[str, list[dict]] = {}
-    for note in _notes_for_documents(personal_notes, documents):
-        personal_by_doc.setdefault(str(note["document_id"]), []).append(note)
-
-    # One paper -> the .md itself. A ZIP that has to be opened to reach the
-    # single file inside it is friction with no benefit; the container only
-    # earns its place once there is more than one file to hold.
-    if len(documents) == 1:
-        doc = documents[0]
-        doc_id = str(doc["id"])
         return _attachment(
-            to_markdown_note(doc, notes_by_doc.get(doc_id, []), personal_by_doc.get(doc_id, [])),
-            markdown_filename(doc),
-            "text/markdown",
+            to_markdown_zip(documents, notes_by_doc, personal_by_doc),
+            "notes.zip",
+            "application/zip",
         )
-    return _attachment(
-        to_markdown_zip(documents, notes_by_doc, personal_by_doc),
-        "notes.zip",
-        "application/zip",
-    )
 
 
 def _attachment(content: str | bytes, filename: str, media_type: str) -> Response:
@@ -203,6 +238,12 @@ async def export_notes_markdown(
 ):
     """Every paper's notes as Markdown, one file per paper, zipped."""
     documents = await doc_repo.list_all_documents_for_export(db, current_user["id"])
+    async with _export_turn(db):
+        return await _notes_zip(db, current_user, documents)
+
+
+async def _notes_zip(db: AsyncSession, current_user: dict, documents: list[dict]) -> Response:
+    await _check_note_size(db, documents)
     qa_notes = await note_repo.list_all_notes_for_user(db, current_user["id"])
     personal_notes = await personal_repo.list_all_personal_notes_for_user(db, current_user["id"])
 
@@ -224,8 +265,11 @@ async def export_anki(
 ):
     """Every Q&A note as an Anki-importable tab-separated file. Personal
     notes are not included — see to_anki_tsv's own docstring."""
-    qa_notes = await note_repo.list_all_notes_for_user(db, current_user["id"])
-    return _attachment(to_anki_tsv(qa_notes), "flashcards.txt", "text/plain")
+    documents = await doc_repo.list_all_documents_for_export(db, current_user["id"])
+    async with _export_turn(db):
+        await _check_note_size(db, documents)
+        qa_notes = await note_repo.list_all_notes_for_user(db, current_user["id"])
+        return _attachment(to_anki_tsv(qa_notes), "flashcards.txt", "text/plain")
 
 
 @router.get("/library.csv")

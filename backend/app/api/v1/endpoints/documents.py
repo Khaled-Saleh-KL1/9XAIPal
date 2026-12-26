@@ -11,6 +11,7 @@ from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import aiofiles
+import asyncio
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, Response, Header, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -18,8 +19,10 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import quota
 from app.api.deps import get_db, get_settings, get_current_user
 from app.api.arabic_status import document_error_fields
+from app.api.errors import UploadAdmissionError
 from app.api.errors import DocumentNotFound, TooManyQueuedJobs
 from app.core.config import Settings, settings
 from app.core.logging import get_logger
@@ -765,6 +768,30 @@ async def delete_paper(
     await run_in_threadpool(_remove_artefacts)
 
 
+_one_rebuild = asyncio.Lock()
+_REBUILD_WAIT_SECONDS = 15.0
+
+
+class _RebuildBusy(HTTPException):
+    def __init__(self):
+        super().__init__(503, "The server is busy rebuilding another paper. Try again in a moment.",
+                         headers={"Retry-After": "30"})
+
+
+async def _rebuild_in_turn(rebuild):
+    """A rebuild holds a whole book in this process's memory, so they wait for each other, for a short while. Call it
+    with no database connection held."""
+    try:
+        async with asyncio.timeout(_REBUILD_WAIT_SECONDS):
+            await _one_rebuild.acquire()
+    except TimeoutError:
+        raise _RebuildBusy() from None
+    try:
+        return await run_in_threadpool(rebuild)
+    finally:
+        _one_rebuild.release()
+
+
 @router.post("/{paper_id}/rechunk", status_code=200)
 async def rechunk_paper(
     paper_id: UUID,
@@ -805,6 +832,20 @@ async def rechunk_paper(
                 "with an automatically chosen pipeline."
             ),
         )
+
+    # Re-chunking runs here in the API process and queues embedding and figure work: once per paper in five minutes,
+    # paid for before anything is replaced.
+    if not await quota.first_request("rechunk", paper_id, 300):
+        raise HTTPException(status_code=429, detail="This paper was just re-chunked. Try again in a few minutes.",
+                            headers={"Retry-After": "300"})
+    cost = quota.cost_of(doc.get("page_count"))
+    charged, _ = quota.keys_and_limits("ai", current_user["id"])
+    try:
+        await quota.spend("ai", current_user["id"], cost)
+    except HTTPException:
+        await quota.forget_request("rechunk", paper_id)
+        raise
+    await db.commit()       # waiting for a turn and rebuilding need no database connection
 
     from app.extraction.chunker import crop_code_blocks
     from app.extraction.glyph_repair import repair_chunks
@@ -889,9 +930,19 @@ async def rechunk_paper(
     # An HTTPException raised in the worker thread propagates out of the await
     # unchanged, so the 409/500 branches above still reach the client as
     # themselves rather than as a 500.
-    chunks, source, glyphs_repaired, code_blocks_cropped, headings_report = (
-        await run_in_threadpool(_rebuild_chunks)
-    )
+    try:
+        chunks, source, glyphs_repaired, code_blocks_cropped, headings_report = (
+            await _rebuild_in_turn(_rebuild_chunks)
+        )
+    except _RebuildBusy:
+        await quota.forget_request("rechunk", paper_id)
+        await quota.refund(charged, cost)
+        raise
+
+    # It may have been deleted meanwhile. The row lock keeps it from going away until the new chunks are in.
+    if not await db.scalar(text("SELECT 1 FROM documents WHERE id=:id AND user_id=:user FOR UPDATE"),
+                           {"id": paper_id, "user": current_user["id"]}):
+        raise DocumentNotFound(str(paper_id))
 
     # Wipe and rebuild chunks / embeddings / assets atomically.
     await db.execute(text("""
@@ -1130,7 +1181,7 @@ async def confirm_arabic_writing_style(
         # this before changing the document so a full queue leaves no partial
         # manual confirmation behind.
         queued_job = await requeue_failed_job(db, job["id"])
-    except TooManyQueuedJobs:
+    except (TooManyQueuedJobs, UploadAdmissionError):
         await db.rollback()
         raise
     except ValueError:
@@ -1368,14 +1419,7 @@ async def regenerate_section_summaries(
     if not doc:
         raise DocumentNotFound(str(paper_id))
 
-    # Fire the Celery task (idempotent inside the summarizer unless force=True)
-    try:
-        generate_section_summaries.delay(str(paper_id), force=force)  # type: ignore[attr-defined]
-    except Exception as e:
-        logger.exception("Failed to dispatch regenerate summaries")
-        raise HTTPException(status_code=500, detail=f"Failed to dispatch summarization task: {e}")
-
-    return {
+    queued = {
         "paper_id": str(paper_id),
         "status": "summarization_queued",
         "message": "High-quality section summarization task has been dispatched. "
@@ -1383,6 +1427,25 @@ async def regenerate_section_summaries(
                    "Poll /progress or check section_summaries table to monitor.",
         "force": force,
     }
+    # A second click while the first is on its way queues nothing more.
+    mark = "summaries-again" if force else "summaries"
+    if not await quota.first_request(mark, paper_id, 600):
+        return queued
+    try:
+        await quota.spend("ai", current_user["id"], quota.cost_of(doc.get("page_count")))
+    except HTTPException:
+        await quota.forget_request(mark, paper_id)     # nothing was queued
+        raise
+
+    # Fire the Celery task (idempotent inside the summarizer unless force=True)
+    try:
+        generate_section_summaries.delay(str(paper_id), force=force)  # type: ignore[attr-defined]
+    except Exception as e:
+        await quota.forget_request(mark, paper_id)
+        logger.exception("Failed to dispatch regenerate summaries")
+        raise HTTPException(status_code=500, detail=f"Failed to dispatch summarization task: {e}")
+
+    return queued
 
 
 @router.post("/{paper_id}/reconstruct-reading-order", status_code=202)
@@ -1408,16 +1471,25 @@ async def trigger_reading_order_reconstruction(
     if not doc:
         raise DocumentNotFound(str(paper_id))
 
-    try:
-        reconstruct_reading_order.delay(str(paper_id))  # type: ignore[attr-defined]
-    except Exception as e:
-        logger.exception("Failed to dispatch reading order reconstruction")
-        raise HTTPException(status_code=500, detail=f"Failed to dispatch task: {e}")
-
-    return {
+    queued = {
         "paper_id": str(paper_id),
         "status": "reconstruction_queued",
         "message": "LLM reading order reconstruction has been started. "
                    "This usually takes 30–90 seconds depending on paper length. "
                    "You can poll the document or check the reading view for the result.",
     }
+    if not await quota.first_request("reading-order", paper_id, 300):
+        return queued
+    try:
+        await quota.spend("ai", current_user["id"], quota.cost_of(doc.get("page_count")))
+    except HTTPException:
+        await quota.forget_request("reading-order", paper_id)     # nothing was queued
+        raise
+    try:
+        reconstruct_reading_order.delay(str(paper_id))  # type: ignore[attr-defined]
+    except Exception as e:
+        await quota.forget_request("reading-order", paper_id)
+        logger.exception("Failed to dispatch reading order reconstruction")
+        raise HTTPException(status_code=500, detail=f"Failed to dispatch task: {e}")
+
+    return queued

@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.schemas.limits import MAX_PASSAGE
 from app.api.deps import get_db, get_current_user
 from app.database.repositories import stickies as sticky_repo
 from app.database.repositories import documents as doc_repo
@@ -37,17 +38,17 @@ def _scope_to_study_id(scope: Optional[str]) -> Optional[UUID]:
 
 
 class StickyRequest(BaseModel):
-    body: str = ""
+    body: str = Field("", max_length=MAX_PASSAGE)
     color: Optional[str] = None
     pinned: bool = False
     board: str = "universal"
     # Study id or 'library'. Ignored when board='universal'.
     scope: Optional[str] = None
-    document_ids: list[UUID] = Field(default_factory=list)
+    document_ids: list[UUID] = Field(default_factory=list, max_length=1000)
 
 
 class StickyPatch(BaseModel):
-    body: Optional[str] = None
+    body: Optional[str] = Field(None, max_length=MAX_PASSAGE)
     color: Optional[str] = None
     pinned: Optional[bool] = None
     # Supply both to move a note between boards. `board` alone is not enough:

@@ -11,7 +11,9 @@ UPLOAD_ADMISSION_MESSAGES = {
     "queue_full": "The server is busy processing other uploads right now. Please try again shortly. Your file was not uploaded.",
     "user_queue_full": "Your earlier uploads are still processing. Please wait before adding another document.",
     "storage_full": "The server needs more storage space before accepting uploads. Please try again later.",
+    "user_storage_full": "Your library's storage is full. Delete some documents to add more.",
     "service_unavailable": "Uploads are temporarily unavailable. Please try again shortly.",
+    "daily_limit": "The daily limit for new documents is reached. It resets at midnight UTC. Your file was not added.",
 }
 
 

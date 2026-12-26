@@ -69,6 +69,9 @@ from app.core.net_safety import (
     resolves_to_private_address_sync,
     safe_sync_transport,
     safe_send_sync,
+    read_capped,
+    BodyTooLarge,
+    ACCEPT_ENCODING,
 )
 from app.scraping import crw_client, firecrawl_client, tavily_extract_client
 from app.scraping.errors import FetchProviderError
@@ -81,6 +84,7 @@ MAX_PAGE_BYTES = 8 * 1024 * 1024   # a page of prose, not a video
 # A PDF behind a link is a document, not a page, so it gets the same ceiling
 # an uploaded file does rather than the prose-page one.
 MAX_PDF_BYTES = 100 * 1024 * 1024
+PAGE_DOWNLOAD_SECONDS = 600       # the whole body, however slowly it arrives
 PDF_CONTENT_TYPE = "application/pdf"
 # The PDF spec requires this header near the start of the file. Checked in
 # addition to Content-Type because a server can mislabel or omit the type —
@@ -540,9 +544,10 @@ def _is_worth_keeping(client: httpx.Client, url: str) -> bool:
             # Some hosts don't answer HEAD usefully — a 1-byte ranged GET
             # still never pulls the real image body.
             resp = safe_send_sync(
-                client, "GET", url, timeout=IMAGE_CHECK_TIMEOUT,
+                client, "GET", url, timeout=IMAGE_CHECK_TIMEOUT, stream=True,
                 headers={**headers, "Range": "bytes=0-0"},
             )
+            resp.close()
             if not resp.is_success:
                 return False
             content_range = resp.headers.get("content-range", "")
@@ -575,7 +580,8 @@ def _fetch_direct(url: str) -> FetchedResource:
             # (the old code here) is not safe to use for an attacker-chosen
             # URL.
             resp = safe_send_sync(
-                client, "GET", url, stream=True, headers={"User-Agent": USER_AGENT},
+                client, "GET", url, stream=True,
+                headers={"User-Agent": USER_AGENT, "Accept-Encoding": ACCEPT_ENCODING},
             )
             resp.raise_for_status()
             content_type_header = resp.headers.get("content-type") or ""
@@ -583,22 +589,22 @@ def _fetch_direct(url: str) -> FetchedResource:
             charset = _charset_from_content_type(content_type_header)
             final_url = str(resp.url)
 
-            limit = MAX_PDF_BYTES if content_type == PDF_CONTENT_TYPE else MAX_PAGE_BYTES
-            buf = bytearray()
-            for block in resp.iter_bytes():
-                buf += block
+            def limit(so_far) -> int:
                 # The magic bytes are ground truth and arrive in the first
                 # block, so a mislabeled PDF gets the document ceiling too
                 # rather than being rejected as an oversized "page".
-                if limit == MAX_PAGE_BYTES and bytes(buf[:len(PDF_MAGIC)]) == PDF_MAGIC:
-                    limit = MAX_PDF_BYTES
-                if len(buf) > limit:
-                    raise ArticleExtractionError(
-                        "That PDF is too large to import."
-                        if limit == MAX_PDF_BYTES
-                        else "That page is too large to import."
-                    )
-            content = bytes(buf)
+                if content_type == PDF_CONTENT_TYPE or bytes(so_far[:len(PDF_MAGIC)]) == PDF_MAGIC:
+                    return MAX_PDF_BYTES
+                return MAX_PAGE_BYTES
+
+            try:
+                content = read_capped(resp, limit, PAGE_DOWNLOAD_SECONDS)
+            except BodyTooLarge as e:
+                raise ArticleExtractionError(
+                    "That PDF is too large to import."
+                    if e.limit == MAX_PDF_BYTES
+                    else "That page is too large to import."
+                ) from e
     except TooManyRedirectsError as e:
         # Caught before UnsafeRedirectError (its parent): a chain that simply
         # ran long is not the reader pasting a link to the LAN, and saying so
@@ -701,6 +707,8 @@ def fetch_resource(url: str) -> FetchedResource:
                 last_error = e
                 continue
             circuit_breaker.record_success(name)
+            if not is_pdf_source and len(html) > MAX_PAGE_BYTES:
+                raise ArticleExtractionError("That page is too large to import.")
             if is_pdf_source:
                 # `name` correctly reached the URL and told us the truth —
                 # this isn't a provider failure, so its circuit breaker

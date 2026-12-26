@@ -23,6 +23,7 @@ import httpx
 
 from app.core import tracing
 from app.core.config import settings
+from app.extraction import render
 from app.extraction.arabic_types import (
     ClassificationDecision,
     DocumentRoute,
@@ -192,7 +193,7 @@ def _render_page(
     clip=None,
 ) -> ClassificationImage:
     pixmap = page.get_pixmap(
-        matrix=fitz.Matrix(dpi / 72, dpi / 72),
+        matrix=render.matrix(clip if clip is not None else page.rect, dpi / 72),
         clip=clip,
         colorspace=fitz.csRGB,
         alpha=False,

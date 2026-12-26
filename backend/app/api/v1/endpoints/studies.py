@@ -27,7 +27,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, ask_slot, AskBusy, get_current_user
+from app.schemas.limits import MAX_QUESTION
+from app.api.deps import get_db, ai_slot, AskBusy, get_current_user
 from app.api.errors import ModelUnavailable, NoLLMConfigured
 from app.chat import grounding
 from app.chat.study_agent import answer_study_question
@@ -56,20 +57,20 @@ LIBRARY = "library"
 
 class StudyRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    description: Optional[str] = None
+    description: Optional[str] = Field(None, max_length=5000)
 
 
 class StudyPatch(BaseModel):
     name: Optional[str] = Field(default=None, max_length=120)
-    description: Optional[str] = None
+    description: Optional[str] = Field(None, max_length=5000)
 
 
 class StudyPapersRequest(BaseModel):
-    document_ids: list[UUID]
+    document_ids: list[UUID] = Field(max_length=1000)
 
 
 class ChatRequest(BaseModel):
-    question: str = Field(min_length=1)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION)
     model: Optional[str] = None
     # Which of the scope's conversations this turn continues. None: a new
     # conversation when `new_conversation` is set, else the scope's most
@@ -402,6 +403,7 @@ async def chat_stream(
     history = [{"role": t["role"], "content": t["content"]} for t in history]
     chat_notes = [{"body": n["body"], "origin": n["origin"]} for n in chat_notes]
     universal_notes = [{"body": n["body"], "origin": n["origin"]} for n in universal_notes]
+    await db.commit()       # the request's session lives as long as the stream: give its connection back first
 
     def sse(event: dict) -> str:
         return _serialize_sse_event(event)
@@ -409,7 +411,7 @@ async def chat_stream(
     async def event_stream():
         yield sse({"type": "created", "turn_id": str(user_turn["id"]), "conversation_id": str(conversation_id)})
         try:
-            async with ask_slot(user_id):
+            async with ai_slot(user_id):
                 answer, model, cited, steps = "", "", [], []
                 try:
                     async with async_session_factory() as session:

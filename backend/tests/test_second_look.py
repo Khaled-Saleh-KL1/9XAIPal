@@ -145,8 +145,9 @@ def test_the_extraction_takes_the_second_look(tmp_path, monkeypatch):
     pdf = page_pdf(tmp_path / "paper.pdf", (24, 40, "Purchase Order", 0), (200, 100, "Northwind Fasteners Ltd", 0))
     reader, runs = Reader(), []
 
-    def cli(binary, source, out_dir, api_url, env, page_range):
+    def cli(binary, source, out_dir, api_url, env, page_range, timeout=None):
         runs.append(source.name)
+        assert (timeout is None) == (source == pdf)
         if source == pdf:
             reading(out_dir, [TITLE])
             (out_dir / "paper" / "auto" / "paper.md").write_text("# Purchase Order")
@@ -162,3 +163,43 @@ def test_the_extraction_takes_the_second_look(tmp_path, monkeypatch):
     out, extractor = mineru_client.extract_pdf_sync(pdf, "doc-1")
     assert runs == ["paper.pdf", "cut-outs.pdf"] and extractor == "mineru"
     assert texts(mineru_client.find_content_list(out)) == ["Purchase Order", "read 0"]
+
+
+def test_text_recovered_on_an_empty_page_goes_before_the_later_pages():
+    later = {"type": "text", "text": "page two", "bbox": norm((20, 28, 200, 46)), "page_idx": 1}
+    earlier = {"type": "text", "text": "page one", "bbox": norm((20, 28, 200, 46)), "page_idx": 0}
+    piece = lambda page: ((page, fitz.Rect(20, 100, 200, 118), "x"), f"found {page}")
+    sizes = [(612, 792)] * 3
+    merged = second_look._merge([later], [piece(0)], sizes)
+    assert [e["text"] for e in merged] == ["found 0", "page two"]
+    merged = second_look._merge([earlier, {**later, "page_idx": 2}], [piece(1)], sizes)
+    assert [e["text"] for e in merged] == ["page one", "found 1", "page two"]
+
+
+def test_a_failed_write_keeps_the_first_reading_whole(tmp_path, monkeypatch):
+    pdf = page_pdf(tmp_path / "p.pdf", (24, 40, "Purchase Order", 0), (200, 100, "Northwind Fasteners Ltd", 0))
+    content = reading(tmp_path / "out", [TITLE])
+    before = content.read_text()
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(second_look.os, "replace", broken)
+    assert second_look.take(pdf, tmp_path / "out", 0, 0, Reader()) == 0
+    assert content.read_text() == before
+    assert [p.name for p in content.parent.glob("*.tmp")] == []
+
+
+def test_a_huge_box_is_drawn_within_the_pixel_limit(tmp_path):
+    doc = fitz.open()
+    page = doc.new_page(width=14400, height=14400)
+    page.insert_text((100, 8000), "BIG", fontsize=5000)
+    doc.save(tmp_path / "huge.pdf")
+    doc.close()
+    with fitz.open(tmp_path / "huge.pdf") as doc:
+        box = fitz.Rect(0, 0, 14400, 14400)
+        slots = second_look._draw_sheets(doc, 0, [(0, box, "BIG")], tmp_path / "sheets.pdf")
+    assert slots
+    with fitz.open(tmp_path / "sheets.pdf") as sheets:
+        info = sheets[0].get_image_info()[0]
+        assert info["width"] * info["height"] <= second_look.render.MAX_PIXELS

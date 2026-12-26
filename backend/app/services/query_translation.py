@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 
+from app.core import quota
 from app.core.logging import get_logger
 from app.core.redis import get_redis
 from app.llm import client as llm_client
@@ -36,6 +37,8 @@ async def _translate_and_cache(query: str, target: str, target_name: str) -> str
         {"role": "user", "content": query},
     ]
     try:
+        if not await quota.take_for_reader("ai"):
+            return None          # search goes on with the question as typed
         response = await llm_client.chat(
             messages,
             role="chat",

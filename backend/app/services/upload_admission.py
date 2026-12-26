@@ -158,7 +158,10 @@ async def accept_identity(session, *, user_id, identity, is_url=False, idem_key=
         if doc['status'] == 'failed':
             # Reuse a failed job with a fresh fenced execution generation.
             previous = (await session.execute(text('SELECT id,status FROM ingestion_jobs WHERE document_id=:doc ORDER BY created_at DESC,id DESC LIMIT 1'), {'doc':doc['id']})).mappings().first()
-            job = await requeue_failed_job(session,previous['id']) if previous and previous['status']=='failed' else await create_ingestion_job(session,doc['id'])
+            if previous and previous['status']=='failed':
+                job = await requeue_failed_job(session,previous['id'])
+            else:
+                job = await create_ingestion_job(session,doc['id'])
             await session.execute(text("UPDATE documents SET status='processing',error_message=NULL,updated_at=now() WHERE id=:id"), {'id':doc['id']})
             await session.execute(text("UPDATE failed_jobs SET status='retried' WHERE job_id=:job AND status='open'"), {'job':job['id']})
             doc['status'] = 'processing'

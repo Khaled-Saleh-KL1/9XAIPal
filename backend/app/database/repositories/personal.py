@@ -130,7 +130,9 @@ async def list_personal_notes(session: AsyncSession, document_id: UUID) -> list[
     return [dict(r) for r in result.mappings().all()]
 
 
-async def list_all_personal_notes_for_user(session: AsyncSession, user_id: UUID) -> list[dict]:
+async def list_all_personal_notes_for_user(
+    session: AsyncSession, user_id: UUID, document_ids: Optional[list] = None
+) -> list[dict]:
     """Every personal note across this user's whole library, grouped by
     paper — export.py's Markdown format needs this; see
     notes.list_all_notes_for_user for the identical reasoning (one JOIN,
@@ -141,9 +143,10 @@ async def list_all_personal_notes_for_user(session: AsyncSession, user_id: UUID)
             FROM personal_notes n
             JOIN documents d ON d.id = n.document_id
             WHERE d.user_id = :user_id
+              AND (CAST(:ids AS uuid[]) IS NULL OR d.id = ANY(CAST(:ids AS uuid[])))
             ORDER BY d.created_at ASC, n.anchor_sequence_id ASC, n.created_at ASC
         """),
-        {"user_id": user_id},
+        {"user_id": user_id, "ids": document_ids},
     )
     return [dict(r) for r in result.mappings().all()]
 

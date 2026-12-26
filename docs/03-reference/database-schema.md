@@ -179,6 +179,7 @@ The library row.
 | `reading_order`             | `JSONB`     | LLM-corrected sequence of chunk sequence_ids.         |
 | `reading_order_model`       | `TEXT`      |                                                       |
 | `reading_order_updated_at`  | `TIMESTAMPTZ` |                                                     |
+| `reading_order_execution_attempts` | `INTEGER NOT NULL DEFAULT 0` | Times in a row a worker died holding this work; at 5 it is given up. `ingestion_jobs.execution_attempts` is the same for ingestion. |
 | `extractor`                 | `TEXT`      | `mineru` or `pymupdf_fallback`.                      |
 | `doc_kind`                  | `TEXT`      | `paper` (default) or `book`. Chosen at upload; decides which reader opens it and which ingest chain it takes. |
 | `embedding_mode`            | `TEXT`      | `embedded` (default) or `skipped`. Decided once at ingestion, never re-derived. |

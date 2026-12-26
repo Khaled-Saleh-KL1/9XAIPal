@@ -1661,6 +1661,8 @@ def crop_code_blocks(chunks: list[dict], pdf_path: Path, images_dir: Path) -> in
     """
     import fitz  # PyMuPDF
 
+    from app.extraction import render
+
     candidates = [
         c for c in chunks
         if c.get("chunk_type") == "code"
@@ -1697,7 +1699,7 @@ def crop_code_blocks(chunks: list[dict], pdf_path: Path, images_dir: Path) -> in
                 ) & page.rect
                 if rect.is_empty or rect.width < 4 or rect.height < 4:
                     continue
-                pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=rect)
+                pix = page.get_pixmap(matrix=render.matrix(rect, zoom), clip=rect)
                 # Deterministic name, not a random uuid: a re-chunk overwrites
                 # its own previous crop instead of leaving it orphaned on disk.
                 name = f"code_crop_seq{chunk['sequence_id']}.jpg"

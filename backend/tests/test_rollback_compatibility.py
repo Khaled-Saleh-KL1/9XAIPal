@@ -21,12 +21,14 @@ from test_heavy_task_canvas import wait_for
 
 ROOT = Path(__file__).resolve().parents[2]
 PRE_SPLIT_REVISION = '224051d4e8fb1b0c1e9615fe6e35e458c966f4e6'
+# Queue-aware release without the upload, storage and redelivery limits.
+PRE_LIMITS_REVISION = 'b3930e73f564303e075306a42bd7b1be1a8f94ff'
 
 
-def extract_pre_split_tree(target):
+def extract_pre_split_tree(target, revision=PRE_SPLIT_REVISION):
     """Prefer a supplied archive; otherwise use the immutable pre-split tree."""
     archive_path = os.environ.get('M4_PRE_SPLIT_ARCHIVE')
-    if archive_path:
+    if archive_path and revision == PRE_SPLIT_REVISION:
         with tarfile.open(archive_path) as archive:
             archive.extractall(target, filter='data')
         return
@@ -34,14 +36,14 @@ def extract_pre_split_tree(target):
         pytest.skip('git is absent; supply M4_PRE_SPLIT_ARCHIVE to test pre-split rollback')
     try:
         result = subprocess.run(
-            ['git', '-C', str(ROOT), 'archive', PRE_SPLIT_REVISION],
+            ['git', '-C', str(ROOT), 'archive', revision],
             capture_output=True, check=True,
         )
     except FileNotFoundError:
         pytest.skip('git is absent; supply M4_PRE_SPLIT_ARCHIVE to test pre-split rollback')
     except subprocess.CalledProcessError as exc:
         pytest.skip(
-            f'pre-split revision {PRE_SPLIT_REVISION} is unavailable: '
+            f'revision {revision} is unavailable: '
             f'{exc.stderr.decode(errors="replace").strip()}; '
             'fetch full history or supply M4_PRE_SPLIT_ARCHIVE'
         )
@@ -241,11 +243,13 @@ async def test_pre_split_overlay_can_launch_subprocess_before_workers_start(tmp_
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize('revision', ['pre-split', '0aacd51', '52c6c08'])
+@pytest.mark.parametrize('revision', ['pre-split', 'pre-limits', '0aacd51', '52c6c08'])
 def test_restored_api_can_requeue_failed_generation(tmp_path, db_session_sync, revision):
     target = tmp_path/'old'
     if revision == 'pre-split':
         extract_pre_split_tree(target)
+    elif revision == 'pre-limits':
+        extract_pre_split_tree(target, PRE_LIMITS_REVISION)
     else:
         archives = os.environ.get('M4_SPLIT_ARCHIVE_DIR')
         if not archives:
@@ -273,3 +277,25 @@ asyncio.run(main())
 ''')
     result = subprocess.run([sys.executable,str(script),str(job)], **python_subprocess_options(backend_dir=target/'backend'), capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+    if revision == 'pre-limits':
+        # The installer also replaces worker functions there: the task module
+        # must import, and a link that turns out to be a PDF must still be adopted.
+        storage = tmp_path/'storage'
+        for folder in ('documents', 'assets'):
+            (storage/folder).mkdir(parents=True)
+        (tmp_path/'staged.pdf').write_bytes(b'%PDF-')
+        db_session_sync.execute(text("UPDATE documents SET doc_kind='article' WHERE id=:id"), {'id':doc})
+        db_session_sync.commit()
+        script.write_text('''import sys
+from pathlib import Path
+from uuid import UUID
+from app.workers import tasks
+from app.extraction import pipeline_sync
+from app.database.connection import sync_session_factory
+with sync_session_factory() as session:
+    pipeline_sync._commit_url_pdf(session, document_id=UUID(sys.argv[1]), url='https://example.test/a.pdf',
+        staged=Path(sys.argv[2]), pdf=b'%PDF-', kind=None)
+''')
+        result = subprocess.run([sys.executable,str(script),str(doc),str(tmp_path/'staged.pdf')], **python_subprocess_options(backend_dir=target/'backend', env=dict(os.environ, STORAGE_ROOT=str(storage))), capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert (storage/'documents'/f'{doc}.pdf').read_bytes() == b'%PDF-'

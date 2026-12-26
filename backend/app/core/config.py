@@ -612,6 +612,20 @@ class Settings(BaseSettings):
     # (client_max_body_size in backend/nginx/9xaipal.conf); raise both or
     # the browser sees nginx's bare 413 page before this value matters.
     max_upload_size_mb: int = 300
+    # Ceiling on the body of every other request (app/core/body_limit.py).
+    max_request_body_bytes: int = 2 * 1024 * 1024
+    # A PDF with more pages than this is not extracted. A 10,000-page book is
+    # the largest this box is designed for (see celery_app's visibility timeout).
+    max_pdf_pages: int = 10_000
+    # Daily ceilings, per user and for the whole box (app/core/quota.py and
+    # services/ingestion.py). 0 turns one off.
+    ai_daily_per_user: int = 500
+    ai_daily_total: int = 3000
+    search_daily_per_user: int = 500
+    search_daily_total: int = 3000
+    imports_daily_per_user: int = 100
+    imports_daily_total: int = 400
+    quota_new_account_days: int = 3        # younger accounts cannot use the last third of a daily total
     # Hard ceiling on ingestion jobs that are queued or in progress at once
     # (see app/services/ingestion.py::create_ingestion_job) — Celery runs
     # this box's extraction pipeline at --concurrency=1, so this is what
@@ -634,6 +648,8 @@ class Settings(BaseSettings):
     # is this full — see app.services.ingestion.check_disk_headroom. The
     # host's disk-watchdog cron emails at 80%, so this is the backstop.
     ingestion_disk_refuse_percent: int = 90
+    ingestion_min_free_gb: float = 2.0     # and never less free space than this, however large the percent allows
+    user_storage_max_mb: int = 5 * 1024    # the original files one reader may keep; 0 turns it off
 
     # Max characters of a chunk's text sent to the embedder. Ollama's
     # /api/embed hard-400s when inputs exceed the model context window (dense

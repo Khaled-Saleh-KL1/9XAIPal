@@ -103,6 +103,19 @@ class _OcrGates:
 
 
 @pytest.fixture(autouse=True)
+async def fresh_redis():
+    """The request path keeps one Redis client, and each test has its own event loop. The daily counters
+    (app/core/quota.py) are cleared too, or they would add up over the whole run."""
+    import app.core.redis as redis_module
+
+    redis_module._client = None
+    async for key in redis_module.get_redis().scan_iter("quota:*"):
+        await redis_module.get_redis().delete(key)
+    yield
+    await redis_module.close_redis()
+
+
+@pytest.fixture(autouse=True)
 def ocr_gates(monkeypatch):
     from app.extraction import gemini_ocr_client
 

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.connection import async_session_factory
 from app.core.config import Settings, settings
-from app.core import tracing
+from app.core import quota, tracing
 from app.core.client_ip import client_ip
 
 
@@ -84,6 +84,7 @@ async def get_current_user(
         raise NotAdmitted(queue_position)
 
     _trace_user(user)
+    quota.reader.set((user["id"], user.get("created_at")))
     return user
 
 
@@ -203,8 +204,18 @@ async def ask_slot(user_id) -> AsyncIterator[None]:
             _user_inflight.pop(uid, None)
 
 
+@asynccontextmanager
+async def ai_slot(user_id) -> AsyncIterator[None]:
+    """A slot for an answer that is about to be written, counted against the day's AI limit. Enter it only after the
+    question's target is known to exist."""
+    async with ask_slot(user_id):
+        if not await quota.take("ai", str(user_id)):
+            raise AskBusy(429, quota.DETAIL["ai"], quota.seconds_to_midnight())
+        yield
+
+
 async def get_ask_limiter(
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(get_current_user), db: AsyncSession = Depends(get_db),
 ) -> AsyncIterator[None]:
     """FastAPI dependency that limits concurrent /ask executions per user and
     globally.
@@ -214,5 +225,6 @@ async def get_ask_limiter(
     an _AsyncGeneratorContextManager that FastAPI then tries to use as an
     async iterator, which raises TypeError at dependency resolution time.
     """
+    await db.commit()                 # hold no database connection while waiting for a slot
     async with ask_slot(current_user["id"]):
         yield

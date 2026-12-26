@@ -23,6 +23,7 @@ from app.core.celery_app import celery_app
 from app.core.config import settings
 from app.workers.execution_claims import HeavyTask, guarded_heavy
 from app.workers.progress_heartbeat import responsive_task
+from app.workers.redelivery import give_up_after_deaths
 from app.core.logging import get_logger
 from app.core.paths import documents_dir
 from app.api.errors import InsufficientStorage
@@ -463,6 +464,7 @@ def process_ingestion(self, document_id: str, job_id: str, filename: str, *, exe
     acks_late=True,
     reject_on_worker_lost=True,
 )
+@give_up_after_deaths(lambda args, kwargs: _fail_article(args, kwargs))
 @responsive_task
 def process_article_ingestion(
     self, document_id: str, job_id: str, url: str, kind: str | None = None, *, execution_generation: int = 0,
@@ -527,6 +529,17 @@ def process_article_ingestion(
     return {"document_id": document_id, "job_id": job_id, "status": "complete"}
 
 
+def _fail_article(args, kwargs) -> None:
+    from app.workers.execution_claims import GivenUp
+
+    document_id = args[0] if args else kwargs["document_id"]
+    job_id = args[1] if len(args) > 1 else kwargs["job_id"]
+    with sync_session() as session:
+        update_document_status_sync(session, UUID(document_id), "failed", GivenUp.public_message)
+        update_job_status_sync(session, UUID(job_id), "failed", error_message=GivenUp.public_message)
+        session.commit()
+
+
 def _queue_article_thumbnail(document_id: UUID) -> None:
     """Best-effort thumbnail dispatch; it must never fail a completed ingest."""
     try:
@@ -543,6 +556,7 @@ def _queue_article_thumbnail(document_id: UUID) -> None:
     acks_late=True,
     reject_on_worker_lost=True,
 )
+@give_up_after_deaths(lambda args, kwargs: None)          # a missing thumbnail is only cosmetic
 def generate_article_thumbnail(self, document_id: str) -> dict:
     """Generate and cache an article cover; quota retries run after UTC reset."""
     if not settings.cloudflare_ai_accounts:

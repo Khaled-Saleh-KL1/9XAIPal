@@ -68,9 +68,12 @@ logger = get_logger(__name__)
 
 def _sanitize_error_for_user(exc: Exception) -> str:
     """Turn ugly internal errors into a short, actionable message for the end user."""
+    from app.api.errors import UploadAdmissionError
     from app.services.article_extraction import ArticleExtractionError
     if isinstance(exc, ArabicRoutingError):
         return exc.public_message
+    if isinstance(exc, UploadAdmissionError):
+        return exc.detail
     if isinstance(exc, ArticleExtractionError):
         # Already written to be shown directly — "couldn't fetch", "requires
         # a login", "too large" — not an internal detail to hide.
@@ -473,6 +476,29 @@ def _persist_arabic_classification(
     session.commit()
 
 
+class PdfTooLong(ValueError):
+    def __init__(self, pages: int, limit: int):
+        self.public_message = f"This PDF has {pages:,} pages. The most that can be read is {limit:,} pages."
+        super().__init__(f"PDF too large: {pages} pages (limit {limit})")
+
+
+class PdfUnreadable(ValueError):
+    public_message = "This PDF could not be opened. Try a repaired or re-saved copy."
+
+    def __init__(self):
+        super().__init__("unsupported file: the PDF's pages could not be counted")
+
+
+def check_page_count(pdf_path: Path) -> None:
+    """Stop a PDF with an absurd number of tiny pages before anything works through them one by one. A file whose
+    pages cannot be counted is stopped too, or the limit could be passed by breaking the count."""
+    pages = get_page_count(pdf_path)
+    if pages is None:
+        raise PdfUnreadable()
+    if pages > settings.max_pdf_pages:
+        raise PdfTooLong(pages, settings.max_pdf_pages)
+
+
 class DocumentDeleted(ExtractionAborted):
     """The document row vanished mid-pipeline: the reader deleted the paper.
     DELETE /{paper_id} removed the rows (the job too, by cascade) and what
@@ -503,6 +529,7 @@ def run_pipeline_sync(
         # Step 1: Extract with the configured extractor (EXTRACTOR_PROVIDER)
         update_job_status_sync(session, job_id, JobStatus.EXTRACTING)
         session.commit()
+        check_page_count(pdf_path)
 
         def _report_extraction_progress(pages_done: int, total_pages: Optional[int]) -> None:
             # Once per page-batch (~40 s): a paper deleted mid-extraction
@@ -1064,7 +1091,30 @@ def _adopt_pdf_from_url(
         staged.unlink(missing_ok=True)
 
 
+def _reserve_url_pdf_storage(session, document_id, size):
+    """A link is added before its size is known. Count the real bytes against the reader's storage before they are
+    published, and commit at once so that no upload waits on the storage lock while the file is being written."""
+    from celery.exceptions import Ignore
+    from app.services.documents import STORAGE_LOCK_SQL, STORAGE_USED_SQL, check_storage_room
+
+    if not settings.user_storage_max_mb:
+        return
+    # The row, not its user_id, says whether it still exists: old rows may have no owner.
+    row = session.execute(text("SELECT user_id FROM documents WHERE id=:id"), {"id": document_id}).first()
+    if row is None:
+        raise Ignore("document was removed during the import")
+    user_id = row.user_id
+    session.execute(STORAGE_LOCK_SQL, {"key": f"storage:{user_id}"})
+    used = session.execute(text(STORAGE_USED_SQL + " AND id != :id"), {"user": user_id, "id": document_id}).scalar()
+    check_storage_room(used, size)
+    session.execute(text("UPDATE documents SET file_size_bytes=:size WHERE id=:id"), {"size": size, "id": document_id})
+    session.commit()
+    if session.execute(text("SELECT id FROM documents WHERE id=:id FOR UPDATE"), {"id": document_id}).first() is None:
+        raise Ignore("document was removed during the import")
+
+
 def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
+    from celery.exceptions import Ignore
     from app.services import original_pdfs
 
     # Concurrent source deliveries may both finish their fetch before the
@@ -1073,10 +1123,14 @@ def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
         text("SELECT filename, doc_kind FROM documents WHERE id=:id FOR UPDATE"),
         {"id": document_id},
     ).mappings().first()
-    if (existing and existing["doc_kind"] in ("book", "paper") and existing["filename"] == f"{document_id}.pdf"
+    if existing is None:
+        raise Ignore("document was removed during the import")
+    if (existing["doc_kind"] in ("book", "paper") and existing["filename"] == f"{document_id}.pdf"
             and ((documents_dir() / existing["filename"]).is_file() or original_pdfs.remote_exists(document_id))):
         session.commit()
         return
+
+    _reserve_url_pdf_storage(session, document_id, len(pdf))
 
     # documents_dir() name is derived from the id (not a fresh uuid) so the
     # path stays reconstructible from the row alone, the way assets_dir()
@@ -1111,7 +1165,7 @@ def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
     # VALID_DOC_KINDS: that admits 'article', which is exactly the value this
     # branch exists to move the row away from.
     resolved_kind = kind if kind in ("book", "paper") else "paper"
-    session.execute(
+    updated = session.execute(
         text(
             "UPDATE documents SET doc_kind = :kind, filename = :fn, "
             "original_filename = :orig, file_size_bytes = :size WHERE id = :id"
@@ -1124,6 +1178,11 @@ def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
             "id": document_id,
         },
     )
+    if not updated.rowcount:
+        original_pdfs.delete(document_id)
+        for folder in (documents_dir(), assets_dir()):
+            (folder / f"{document_id}.pdf").unlink(missing_ok=True)
+        raise Ignore("document was removed during the import")
     session.commit()
     logger.info(
         "[sync] %s is a PDF (%d bytes) — routed to the PDF pipeline as doc_kind=%r",

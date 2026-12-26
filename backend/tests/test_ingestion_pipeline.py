@@ -12,6 +12,12 @@ from app.extraction.jobs import JobStatus
 
 
 @pytest.fixture(autouse=True)
+def countable_pages(monkeypatch):
+    """These runs use stand-in files with the reader mocked; the page cap has its own tests."""
+    monkeypatch.setattr("app.extraction.pipeline_sync.check_page_count", lambda path: None)
+
+
+@pytest.fixture(autouse=True)
 def _keep_legacy_pipeline_tests_on_explicit_flag_off(monkeypatch):
     from app.core.config import settings
 

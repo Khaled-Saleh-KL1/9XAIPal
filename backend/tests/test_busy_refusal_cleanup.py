@@ -38,7 +38,7 @@ async def test_study_turn_is_deleted_when_busy(monkeypatch):
     from app.api.v1.endpoints import studies
 
     uid, turn_id = uuid4(), uuid4()
-    monkeypatch.setattr(studies, "ask_slot", _busy)
+    monkeypatch.setattr(studies, "ai_slot", _busy)
     monkeypatch.setattr(studies, "_resolve_scope", AsyncMock(return_value=(None, [])))
     monkeypatch.setattr(studies, "resolve_requested_model", lambda m: None)
     for fn in ("list_turns",):
@@ -64,7 +64,7 @@ async def test_note_is_deleted_when_busy(monkeypatch):
     from app.api.v1.endpoints import notes
 
     uid, pid, note_id = uuid4(), uuid4(), uuid4()
-    monkeypatch.setattr(notes, "ask_slot", _busy)
+    monkeypatch.setattr(notes, "ai_slot", _busy)
     monkeypatch.setattr(notes.doc_service, "get_document", AsyncMock(return_value={"id": pid}))
     monkeypatch.setattr(notes.chunk_repo, "get_chunk_by_sequence", AsyncMock(return_value=None))
     monkeypatch.setattr(notes, "resolve_requested_model", lambda m: None)

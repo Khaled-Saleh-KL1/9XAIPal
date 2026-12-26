@@ -6,7 +6,7 @@ import json
 
 from sqlalchemy import text
 
-from app.core import tracing
+from app.core import quota, tracing
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.redis import get_redis
@@ -97,6 +97,8 @@ async def _rerank_and_cache(
 ) -> list[int] | None:
     headings = await _candidate_headings(session, candidates)
     messages = _messages(question, candidates, headings, min_count)
+    if not await quota.take_for_reader("ai"):
+        return None          # the fused order stands
     response = await llm_client.chat(
         messages,
         role="chat",

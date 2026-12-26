@@ -2,11 +2,14 @@
 from __future__ import annotations
 import base64, json
 from pathlib import Path
+from itertools import islice
+
 import fitz  # PyMuPDF
 import httpx
 from app.core import tracing
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.extraction import render
 from app.llm.ollama_client import _ollama_headers
 
 logger = get_logger(__name__)
@@ -34,10 +37,10 @@ PAGE_PROMPT = (
     "Output JSON only."
 )
 
-def render_pages(pdf_path: Path, dpi: int) -> list[bytes]:
+def render_pages(pdf_path: Path, dpi: int, limit: int = 0) -> list[bytes]:
     doc = fitz.open(pdf_path)
     try:
-        return [doc[i].get_pixmap(dpi=dpi).tobytes("png") for i in range(doc.page_count)]
+        return [page.get_pixmap(matrix=render.matrix(page.rect, dpi / 72)).tobytes("png") for page in islice(doc, limit or None)]
     finally:
         doc.close()
 
@@ -165,7 +168,8 @@ def _choose_crop_rect(page, bbox, dpi: int, pix):
 def _crop_figure(doc, page_idx: int, bbox, dpi: int, dest: Path) -> bool:
     try:
         page = doc[page_idx]
-        pix = page.get_pixmap(dpi=dpi)
+        dpi = render.dpi(page.rect, dpi)         # the same resolution the model was shown
+        pix = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72))
         crop = pix                             # default: whole page
         irect = _choose_crop_rect(page, bbox, dpi, pix)
         if irect is not None:
@@ -184,9 +188,7 @@ def extract_via_vlm(pdf_path: Path, output_dir: Path) -> Path:
     model = settings.extractor_vlm_model
     images_dir = output_dir / "images"
     images_dir.mkdir(parents=True, exist_ok=True)
-    pngs = render_pages(pdf_path, dpi)
-    if settings.extractor_vlm_max_pages:
-        pngs = pngs[: settings.extractor_vlm_max_pages]
+    pngs = render_pages(pdf_path, dpi, settings.extractor_vlm_max_pages)
     doc = fitz.open(pdf_path)
     content: list[dict] = []
     fig_n = 0

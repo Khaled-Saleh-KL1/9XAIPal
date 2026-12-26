@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.schemas.limits import MAX_PASSAGE
 from app.api.deps import get_db, get_current_user
 from app.api.errors import DocumentNotFound
 from app.database.repositories import chunks as chunk_repo
@@ -27,26 +28,26 @@ router = APIRouter()
 
 class BookmarkRequest(BaseModel):
     sequence_id: int
-    snippet: Optional[str] = None
+    snippet: Optional[str] = Field(None, max_length=MAX_PASSAGE)
     kind: str = "block"
     page: Optional[int] = None
     progress: float = 0.0
-    label: Optional[str] = None
+    label: Optional[str] = Field(None, max_length=500)
 
 
 class BookmarkPatch(BaseModel):
-    label: Optional[str] = None
+    label: Optional[str] = Field(None, max_length=500)
 
 
 class PersonalNoteRequest(BaseModel):
     anchor_sequence_id: int
-    body: str = Field(min_length=1)
-    anchor_quote: Optional[str] = None
+    body: str = Field(min_length=1, max_length=MAX_PASSAGE)
+    anchor_quote: Optional[str] = Field(None, max_length=MAX_PASSAGE)
     margin_side: Optional[str] = None
 
 
 class PersonalNotePatch(BaseModel):
-    body: Optional[str] = Field(default=None, min_length=1)
+    body: Optional[str] = Field(default=None, min_length=1, max_length=MAX_PASSAGE)
     margin_side: Optional[str] = None
 
 
@@ -57,15 +58,15 @@ class DeckMemberModel(BaseModel):
 
 class DeckModel(BaseModel):
     id: UUID
-    members: list[DeckMemberModel]
+    members: list[DeckMemberModel] = Field(max_length=1000)
     top: int = 0
     margin_side: str = "right"
-    label: Optional[str] = None
+    label: Optional[str] = Field(None, max_length=500)
     study: bool = False
 
 
 class DecksRequest(BaseModel):
-    decks: list[DeckModel]
+    decks: list[DeckModel] = Field(max_length=2000)
 
 
 # ── Serialization ───────────────────────────────────────────────────────────

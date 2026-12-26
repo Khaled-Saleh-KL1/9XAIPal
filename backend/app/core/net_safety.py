@@ -21,6 +21,8 @@ ran is worthless. These walk the redirect chain themselves, hop by hop,
 re-validating before following each one.
 """
 
+import zlib
+import time
 import asyncio
 import ipaddress
 import socket
@@ -344,3 +346,140 @@ async def safe_send_async(
         await response.aclose()
         current = _next_hop(response, location)
     raise TooManyRedirectsError(f"too many redirects: {url}")
+
+
+# ── Reading a stranger's response ───────────────────────────────────────────
+#
+# httpx unpacks a compressed body one network chunk at a time with no ceiling,
+# so 64 KB on the wire can become gigabytes before a length check runs. These
+# read the bytes as sent and unpack them only up to the caller's limit.
+
+# What to ask a server for: the two encodings unpacked below.
+ACCEPT_ENCODING = "gzip, deflate"
+
+
+MAX_MEMBERS = 1000      # gzip streams in one body
+_STEP = 4096
+
+
+class BodyTooLarge(ValueError):
+    def __init__(self, limit: int):
+        super().__init__(f"response body is larger than {limit} bytes")
+        self.limit = limit
+
+
+class _CappedBody:
+    def __init__(self, response: httpx.Response, limit, seconds: float):
+        encoding = response.headers.get("content-encoding", "").strip().lower()
+        self.gzip = encoding in ("gzip", "x-gzip")
+        self.tail, self.done, self.received = b"", False, False
+        self.raw, self.members = 0, 1
+        if encoding in ("", "identity"):
+            self.unpack = None
+        elif encoding in ("gzip", "x-gzip"):
+            self.unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == "deflate":
+            self.unpack = zlib.decompressobj()
+        else:
+            raise httpx.DecodingError(f"unsupported content encoding: {encoding}")
+        self.limit_for = limit if callable(limit) else lambda _so_far: limit
+        # Each read has its own timeout; this one stops a sender that trickles.
+        self.deadline = time.monotonic() + seconds
+        self.content = bytearray()
+
+    def _next_member(self, rest) -> bool:
+        """A gzip body may be several streams one after another. Anything else after the end is dropped, and not
+        kept: zlib would hold every later byte in memory. True when another stream starts at ``rest``."""
+        if not self.gzip or self.done:
+            return False
+        if len(rest) < 2:
+            self.tail = bytes(rest)
+            return False
+        if rest[:2] != b"\x1f\x8b":
+            self.done = True
+            return False
+        self.members += 1
+        if self.members > MAX_MEMBERS:
+            raise BodyTooLarge(self.limit_for(self.content))
+        self.unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        return True
+
+    def finish(self) -> bytes:
+        if self.unpack is not None and self.received and not self.unpack.eof:
+            raise httpx.DecodingError("the compressed body was cut off")
+        return bytes(self.content)
+
+    def _check(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise httpx.ReadTimeout("the response took too long to arrive")
+
+    def feed(self, chunk: bytes) -> None:
+        self._check()
+        self.received = self.received or bool(chunk)
+        if self.unpack is None:
+            self.content += chunk
+            limit = self.limit_for(self.content)
+            if len(self.content) > limit:
+                raise BodyTooLarge(limit)
+            return
+        # The bytes as sent have a ceiling too: compression adds almost nothing to what it cannot shrink.
+        self.raw += len(chunk)
+        if self.tail:
+            chunk, self.tail = self.tail + chunk, b""
+        data, at = memoryview(chunk), 0
+        while at < len(data):
+            if self.unpack.eof and not self._next_member(data[at:]):
+                break
+            self._check()
+            piece = data[at:at + _STEP]          # a slice at a time, so what is left over is never copied whole
+            room = max(1, self.limit_for(self.content) - len(self.content) + 1)
+            try:
+                self.content += self.unpack.decompress(piece, room)
+            except zlib.error as error:
+                raise httpx.DecodingError(f"unreadable compressed body: {error}") from error
+            left = self.unpack.unused_data if self.unpack.eof else self.unpack.unconsumed_tail
+            at += len(piece) - len(left)
+            limit = self.limit_for(self.content)
+            if len(self.content) > limit:
+                raise BodyTooLarge(limit)
+        limit = self.limit_for(self.content)
+        if self.raw > limit + limit // 100 + 64 * 1024:
+            raise BodyTooLarge(limit)
+
+
+def read_capped(response: httpx.Response, limit, seconds: float = 300.0) -> bytes:
+    """The body of a ``stream=True`` response. ``limit`` is a byte count, or a
+    function of the bytes read so far that returns one."""
+    body = _CappedBody(response, limit, seconds)
+    # As received (no chunk size, which would wait to fill it). Unpacked here when compressed.
+    for chunk in (response.iter_raw() if body.unpack else response.iter_bytes()):
+        body.feed(chunk)
+    return body.finish()
+
+
+async def aread_capped(response: httpx.Response, limit, seconds: float = 300.0) -> bytes:
+    body = _CappedBody(response, limit, seconds)
+    async for chunk in (response.aiter_raw() if body.unpack else response.aiter_bytes()):
+        body.feed(chunk)
+    return body.finish()
+
+
+class CappedTransport(httpx.BaseTransport):
+    """For a client that reads whole responses (a JSON API): no answer larger than ``limit`` bytes, unpacked."""
+
+    def __init__(self, limit: int, inner: httpx.BaseTransport | None = None):
+        self.limit, self.inner = limit, inner or httpx.HTTPTransport()
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        request.headers["Accept-Encoding"] = ACCEPT_ENCODING
+        response = self.inner.handle_request(request)
+        try:
+            content = read_capped(response, self.limit)
+        finally:
+            response.close()
+        headers = [(k, v) for k, v in response.headers.multi_items()
+                   if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+        return httpx.Response(response.status_code, headers=headers, content=content, extensions=response.extensions)
+
+    def close(self) -> None:
+        self.inner.close()

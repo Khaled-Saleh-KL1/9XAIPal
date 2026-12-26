@@ -128,6 +128,8 @@ async def _ensure_recent_columns() -> None:
         "ALTER TABLE documents ADD COLUMN IF NOT EXISTS reading_order_execution_task_id TEXT",
         "ALTER TABLE documents ADD COLUMN IF NOT EXISTS reading_order_claim_token UUID",
         "ALTER TABLE documents ADD COLUMN IF NOT EXISTS reading_order_claim_expires_at TIMESTAMPTZ",
+        "ALTER TABLE ingestion_jobs ADD COLUMN IF NOT EXISTS execution_attempts INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE documents ADD COLUMN IF NOT EXISTS reading_order_execution_attempts INTEGER NOT NULL DEFAULT 0",
         # Multi-user support. users must be created (and its email index)
         # before any of the ALTER ... REFERENCES users(id) statements below —
         # order in this list matters, they run in one transaction in order.

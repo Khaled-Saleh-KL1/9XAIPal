@@ -35,7 +35,7 @@ import fitz  # PyMuPDF (only used by the degraded fallback)
 import httpx
 
 from app.core import tracing
-from app.extraction import second_look
+from app.extraction import render, second_look
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.paths import extracted_dir, logs_dir
@@ -62,6 +62,10 @@ class MinerUError(Exception):
 
 EXTRACTOR_MINERU = "mineru"
 EXTRACTOR_PYMUPDF = "pymupdf_fallback"
+
+
+# The second look reads a few pages of cut-outs and is optional, so it must not inherit the whole-book timeout.
+SECOND_LOOK_TIMEOUT_SEC = 900
 
 
 @tracing.traced("extract.mineru", tracing.CHAIN)
@@ -165,7 +169,8 @@ def extract_pdf_sync(
         first, last = page_range if page_range else (0, sys.maxsize - 1)
         added = second_look.take(
             pdf_path, out_dir, first, last,
-            lambda sheets, folder: _run_mineru_cli(binary, sheets, folder, server_url, env, None))
+            lambda sheets, folder: _run_mineru_cli(
+                binary, sheets, folder, server_url, env, None, timeout=SECOND_LOOK_TIMEOUT_SEC))
         if added:
             logger.info(f"MinerU second look: {added} skipped pieces of text read")
 
@@ -307,6 +312,7 @@ def _run_mineru_cli(
     api_url: Optional[str],
     env: dict,
     page_range: Optional[tuple],
+    timeout: Optional[float] = None,
 ) -> None:
     """Run one MinerU CLI invocation into ``out_dir``; raise MinerUError on failure.
 
@@ -331,7 +337,7 @@ def _run_mineru_cli(
         cmd,
         capture_output=True,
         text=True,
-        timeout=settings.mineru_timeout_sec,
+        timeout=timeout or settings.mineru_timeout_sec,
         env=env,
     )
     if proc.returncode != 0:
@@ -870,7 +876,7 @@ def _render_page_snapshot(
 ) -> Optional[str]:
     """Render the page to PNG at 2x DPI. Returns the filename or None on failure."""
     try:
-        mat = fitz.Matrix(2.0, 2.0)
+        mat = render.matrix(page.rect, 2.0)
         pix = page.get_pixmap(matrix=mat, alpha=False)
         name = f"page_{page_num + 1:03d}_full.png"
         pix.save(str(images_dir / name))

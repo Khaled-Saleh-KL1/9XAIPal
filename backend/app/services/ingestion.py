@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import InsufficientStorage, JobAlreadyActive, TooManyQueuedJobs, UploadAdmissionError
+from app.core import quota
 from app.core.config import settings
 from app.database.repositories import documents as doc_repo
 from app.database.repositories import chunks as chunk_repo
@@ -31,7 +32,9 @@ def check_disk_headroom(reserved_bytes: int = 0) -> None:
     """
     usage = shutil.disk_usage(settings.storage_root)
     used_percent = round(usage.used * 100 / usage.total)
-    if used_percent >= settings.ingestion_disk_refuse_percent or usage.used + reserved_bytes >= usage.total * settings.ingestion_disk_refuse_percent / 100:
+    if (used_percent >= settings.ingestion_disk_refuse_percent
+            or usage.used + reserved_bytes >= usage.total * settings.ingestion_disk_refuse_percent / 100
+            or usage.free - reserved_bytes < settings.ingestion_min_free_gb * 1024**3):
         raise InsufficientStorage(used_percent, settings.ingestion_disk_refuse_percent)
 
 
@@ -99,6 +102,13 @@ async def _reserve_queue_capacity(session: AsyncSession, user_id=None) -> None:
         await session.execute(text('DELETE FROM upload_reservations WHERE id=:id'), {'id':reservation})
 
 
+async def count_import(session: AsyncSession, user_id) -> None:
+    """The daily ceiling on documents sent to extraction. Counted last, when nothing else can refuse the job."""
+    created_at = await session.scalar(text("SELECT created_at FROM users WHERE id=:id"), {"id": user_id})
+    if not await quota.take("imports", user_id, created_at=created_at):
+        raise UploadAdmissionError("daily_limit", 429, quota.seconds_to_midnight())
+
+
 async def create_ingestion_job(session: AsyncSession, document_id: UUID) -> dict:
     """Atomically reserve queue capacity and create a new ingestion job.
 
@@ -120,6 +130,7 @@ async def create_ingestion_job(session: AsyncSession, document_id: UUID) -> dict
     ).scalar_one_or_none()
     if active is not None:
         raise JobAlreadyActive(str(document_id), active)
+    await count_import(session, user_id)
     result = await session.execute(
         text("""
             INSERT INTO ingestion_jobs (document_id, status, progress_updated_at)
@@ -189,6 +200,7 @@ async def requeue_failed_job(session: AsyncSession, job_id: UUID) -> dict:
     row = result.mappings().first()
     if not row:
         raise ValueError("only a failed ingestion job can be requeued")
+    await count_import(session, owner['user_id'])     # it is extracted again, so it counts as an upload
     return dict(row)
 
 
