@@ -324,7 +324,7 @@ above: a different provider for a different question ("what paper is this citati
 | Key | Default | Purpose |
 | --- | --- | --- |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173` | Comma-separated. Add your LAN address when serving the dev UI to other machines. Irrelevant in single-port SPA mode (same origin). |
-| `RATE_LIMIT_PER_MINUTE` | `300` | Per-client-IP ceiling across `/api`. `0` disables. ⚠ In-memory and **per-process**: with `--workers 2` the real ceiling is 600. |
+| `RATE_LIMIT_PER_MINUTE` | `300` | Per-client-IP ceiling across `/api` (an IPv6 client counts by its /64). `0` disables. ⚠ In-memory and **per-process**: with `--workers 2` the real ceiling is 600. |
 | `TURNSTILE_SECRET_KEY` | *(empty)* | Cloudflare Turnstile human check on `POST /auth/signup` and `/auth/login`. Empty means the check is **off** (local dev, tests). Set it only in the server's untracked `backend/.env`, never in git. Unset it and recreate the api container to switch enforcement off in an emergency. Signup fails closed (503) if Cloudflare is unreachable; login fails open, still rate-limited and still password-checked. Firebase password sign-in also REQUIRES this secret: without it Firebase mode stays off (one startup warning). |
 | `TURNSTILE_SITE_KEY` | *(empty)* | The public widget key. Served to the SPA by `GET /auth/config`, and only while the secret is set. |
 | `TURNSTILE_ALLOWED_HOSTNAMES` | `9xaipal.kl1.site,localhost` | Hostnames a solved widget may report. |
@@ -342,6 +342,11 @@ above: a different provider for a different question ("what paper is this citati
 | `MAX_ACTIVE_USERS` | `500` | Signup is open (no invite code). This is the concurrent-active-user cap that actually protects a single box with no autoscaling — everyone past it waits in a FIFO queue, auto-promoted the moment a slot frees. "Active" = made a request in the last `ACTIVE_WINDOW_SECONDS`, not "has a session" (sessions last 30 days). See [auth.md](../02-architecture/auth.md). |
 | `ACTIVE_WINDOW_SECONDS` | `300` | How long since their last request before an idle user's slot frees automatically. Freed immediately on logout regardless of this. |
 | `MAX_QUEUED_INGESTION_JOBS` | `50` | Hard ceiling on ingestion jobs queued or in progress. It applies across API processes; production Compose's ingest worker runs with concurrency 2. New uploads past the ceiling are rejected with 429. |
+| `MAX_REQUEST_BODY_BYTES` | `2097152` (2 MiB) | Ceiling on every request body except upload and import-url, which have their own. A larger one gets 413 before any route reads it. |
+| `MAX_PDF_PAGES` | `10000` | A PDF with more pages, or one whose pages cannot be counted, fails its job with a plain message. |
+| `AI_DAILY_PER_USER` / `AI_DAILY_TOTAL` | `500` / `3000` | AI answers and heavy AI re-runs per UTC day, counted in Redis. Past it: 429 with `Retry-After`. `0` disables. |
+| `SEARCH_DAILY_PER_USER` / `SEARCH_DAILY_TOTAL` | `500` / `3000` | The same for web searches (paid provider). |
+| `IMPORTS_DAILY_PER_USER` / `IMPORTS_DAILY_TOTAL` | `100` / `400` | New uploads and link imports per UTC day, including a retry of a failed one. |
 
 ## MinerU weights
 
