@@ -34,7 +34,14 @@ def _discard_inherited_database_pool(**kwargs):
     sync_engine.dispose(close=False)
 
 
+class GivenUp(RuntimeError):
+    public_message = ("Processing this document kept stopping the server, so it was given up. "
+                      "Try a smaller or repaired copy.")
+
+
 class ExecutionClaim:
+    max_interrupted = 5          # a deploy interrupts a long book now and then; a document that kills the worker does so every time
+    interrupted = 0
     lease_seconds = 600
     renew_interval = 60
     heartbeat_timeout = 120
@@ -99,7 +106,11 @@ class ExecutionClaim:
                         THEN NULL ELSE {p}execution_result END,
                     {p}execution_error=CASE WHEN :is_reading AND {p}execution_task_id IS DISTINCT FROM :delivery
                         THEN NULL ELSE {p}execution_error END,
-                    {p}execution_state='running', {p}execution_task_id=:delivery
+                    {p}execution_state='running', {p}execution_task_id=:delivery,
+                    -- Runs in a row that died without an outcome: this one takes over an unfinished, expired claim.
+                    {p}execution_attempts=CASE WHEN {p}execution_state IN ('running','finalizing')
+                        AND {p}execution_result IS NULL AND {p}execution_error IS NULL
+                        THEN {p}execution_attempts+1 ELSE 0 END
                 WHERE id=:id
                   AND {"execution_generation=:generation" if self.kind == "ingestion" else "TRUE"}
                   AND ({p}execution_state IS NULL
@@ -112,7 +123,7 @@ class ExecutionClaim:
                        OR (NOT :is_reading AND {p}execution_state IN ('complete','failed')
                            AND ({p}execution_result IS NOT NULL OR {p}execution_error IS NOT NULL)
                            AND {p}execution_task_id IS DISTINCT FROM :delivery))
-                RETURNING id, {p}execution_result, {p}execution_error
+                RETURNING id, {p}execution_result, {p}execution_error, {p}execution_attempts
             """), {"token": self.token, "lease": self.lease_seconds, "id": self.row_id,
                      "delivery": self.delivery_id, "generation": self.generation, "is_reading": self.kind == "reading_order"}).mappings().first()
             self.connection.commit()
@@ -124,6 +135,7 @@ class ExecutionClaim:
                     # expired. ACKing this restored delivery would lose the job.
                     raise Reject("execution lease has not expired", requeue=True)
                 self._ignore("finished or deleted")
+            self.interrupted = row[p + "execution_attempts"]
             self.outcome = row[p + "execution_result"]
             self.outcome_error = row[p + "execution_error"]
             self.thread = threading.Thread(target=self._heartbeat, name="heavy-claim-heartbeat", daemon=True)
@@ -144,6 +156,19 @@ class ExecutionClaim:
             self._close()
             time.sleep(.25)
             raise Reject(f"claim admission failed: {exc}", requeue=True) from exc
+
+    def check_not_poisonous(self):
+        """Stop re-running work that has taken the worker down every time (the broker hands it back after each restart)."""
+        if self.interrupted < self.max_interrupted:
+            return
+        if self.kind == "ingestion":
+            message = GivenUp.public_message
+            self.connection.execute(text("UPDATE documents SET status='failed', error_message=:m, updated_at=NOW() "
+                                         "WHERE id=(SELECT document_id FROM ingestion_jobs WHERE id=:id)"), {"m": message, "id": self.row_id})
+            self.connection.execute(text("UPDATE ingestion_jobs SET status='failed', error_message=:m, completed_at=NOW() "
+                                         "WHERE id=:id"), {"m": message, "id": self.row_id})
+            self.connection.commit()
+        raise GivenUp(f"gave up after {self.interrupted} interrupted runs")
 
     def renew(self):
         p = self.prefix
@@ -298,6 +323,7 @@ def guarded_heavy(kind):
                 if claim.outcome is not None:
                     return claim.outcome
                 try:
+                    claim.check_not_poisonous()
                     with subprocess_scope(claim.children_key):
                         result = function(task, document_id, *args, **kwargs)
                 except (Ignore, Reject, Retry) as exc:

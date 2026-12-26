@@ -473,6 +473,29 @@ def _persist_arabic_classification(
     session.commit()
 
 
+class PdfTooLong(ValueError):
+    def __init__(self, pages: int, limit: int):
+        self.public_message = f"This PDF has {pages:,} pages. The most that can be read is {limit:,} pages."
+        super().__init__(f"PDF too large: {pages} pages (limit {limit})")
+
+
+class PdfUnreadable(ValueError):
+    public_message = "This PDF could not be opened. Try a repaired or re-saved copy."
+
+    def __init__(self):
+        super().__init__("unsupported file: the PDF's pages could not be counted")
+
+
+def check_page_count(pdf_path: Path) -> None:
+    """Stop a PDF with an absurd number of tiny pages before anything works through them one by one. A file whose
+    pages cannot be counted is stopped too, or the limit could be passed by breaking the count."""
+    pages = get_page_count(pdf_path)
+    if pages is None:
+        raise PdfUnreadable()
+    if pages > settings.max_pdf_pages:
+        raise PdfTooLong(pages, settings.max_pdf_pages)
+
+
 class DocumentDeleted(ExtractionAborted):
     """The document row vanished mid-pipeline: the reader deleted the paper.
     DELETE /{paper_id} removed the rows (the job too, by cascade) and what
@@ -503,6 +526,7 @@ def run_pipeline_sync(
         # Step 1: Extract with the configured extractor (EXTRACTOR_PROVIDER)
         update_job_status_sync(session, job_id, JobStatus.EXTRACTING)
         session.commit()
+        check_page_count(pdf_path)
 
         def _report_extraction_progress(pages_done: int, total_pages: Optional[int]) -> None:
             # Once per page-batch (~40 s): a paper deleted mid-extraction
