@@ -28,6 +28,16 @@ def replace_function(old, new, name, decorators=False):
     return ''.join(lines[:start-1]) + replacement + '\n' + ''.join(lines[end:])
 
 
+def drop_line(source, start):
+    """Remove the one line beginning with ``start``. A silent no-op here leaves
+    the restored tree calling a name it does not have, so a miss is an error."""
+    lines = source.splitlines(keepends=True)
+    kept = [line for line in lines if not line.lstrip().startswith(start)]
+    if len(lines) - len(kept) != 1:
+        raise RuntimeError(f'Expected one line starting {start!r}; refusing broken rollback')
+    return ''.join(kept)
+
+
 def queue_schema(source):
     tree = ast.parse(source)
     function = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == '_ensure_recent_columns')
@@ -72,6 +82,9 @@ def prepare(source, target):
         if 'def _queue_search_vector_if_embedding_skipped(' not in old_tasks:
             # Preserve the restored revision's optional search sidecars.
             current_tasks = current_tasks.replace('            _queue_search_vector_if_embedding_skipped(session, doc_uuid)\n', '')
+        # Limits the restored revision does not have leave with their helpers.
+        if 'give_up_after_deaths' not in old_tasks:
+            current_tasks = drop_line(current_tasks, '@give_up_after_deaths(lambda args, kwargs: _fail_article')
         for name in ('process_ingestion', 'reconstruct_reading_order', 'process_article_ingestion'):
             old_tasks = replace_function(old_tasks, current_tasks, name, decorators=True)
         if 'from app.workers.execution_claims import HeavyTask, guarded_heavy' not in old_tasks:
@@ -81,6 +94,8 @@ def prepare(source, target):
         pipeline = target / 'backend/app/extraction/pipeline_sync.py'
         old = pipeline.read_text()
         current = (source / 'backend/app/extraction/pipeline_sync.py').read_text()
+        if 'def _reserve_url_pdf_storage(' not in old:
+            current = drop_line(current, '_reserve_url_pdf_storage(session,')
         names = ('_adopt_pdf_from_url', '_commit_url_pdf', '_publish_adopted_pdf', '_serialized_url_import', '_check_article_owner', '_fail_article', 'run_article_pipeline_sync')
         # Install the whole article group in dependency order. Earlier split
         # trees lack the decorator: appending it after its use breaks import.
@@ -141,8 +156,8 @@ def prepare(source, target):
     _, reserve = function_source(old_services, '_reserve_queue_capacity')
     if 'user_id' not in reserve.split('->')[0]:
         current_services = current_services.replace("await _reserve_queue_capacity(session, user_id=owner['user_id'])", 'await _reserve_queue_capacity(session)')
-    # The restored tree has no daily limits.
-    current_services = current_services.replace("    await count_import(owner['user_id'])     # it is extracted again, so it counts as an upload\n", '')
+    if 'def count_import(' not in old_services:
+        current_services = drop_line(current_services, "await count_import(session, owner['user_id'])")
     old_services = replace_function(old_services, current_services, 'requeue_failed_job')
     if 'import hashlib' not in old_services:
         old_services = old_services.replace('import shutil', 'import shutil\nimport hashlib', 1)
