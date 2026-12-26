@@ -923,3 +923,47 @@ async def test_a_url_pdf_counts_its_real_size(db_session, db_session_sync, tmp_p
 
     adopt(1024 * 1024)                      # exactly the limit fits
     assert (tmp_path / f"{doc}.pdf").stat().st_size == 1024 * 1024
+
+
+@pytest.mark.parametrize("limit,when", [(0, "before"), (1, "before"), (1, "after_reserving"), (0, "while_publishing")])
+async def test_a_url_pdf_whose_row_was_deleted_leaves_no_file(db_session, db_session_sync, tmp_path, monkeypatch,
+                                                             limit, when):
+    from celery.exceptions import Ignore
+    from app.extraction import pipeline_sync as ps
+
+    monkeypatch.setattr(settings, "user_storage_max_mb", limit)
+    monkeypatch.setattr(ps, "documents_dir", lambda: tmp_path)
+    monkeypatch.setattr(ps, "assets_dir", lambda: tmp_path / "assets")
+    monkeypatch.setattr(ps, "ensure_storage_dirs", lambda: None)
+    (tmp_path / "assets").mkdir()
+    doc = uuid4()
+    if when != "before":
+        user = await _reader(db_session)
+        await db_session.execute(text("""INSERT INTO documents(id,user_id,filename,original_filename,doc_kind)
+            VALUES (:i,:u,'a.html','a','article')"""), {"i": doc, "u": user})
+        await db_session.commit()
+
+    def delete_row():
+        db_session_sync.execute(text("DELETE FROM documents WHERE id=:i"), {"i": doc})
+
+    if when == "after_reserving":
+        commit = db_session_sync.commit
+
+        def commit_then_lose_the_row():
+            monkeypatch.setattr(db_session_sync, "commit", commit)
+            delete_row()
+            commit()
+
+        monkeypatch.setattr(db_session_sync, "commit", commit_then_lose_the_row)
+    if when == "while_publishing":
+        replace = ps.os.replace
+
+        def replace_then_lose_the_row(source, target):
+            replace(source, target)
+            delete_row()
+
+        monkeypatch.setattr(ps.os, "replace", replace_then_lose_the_row)
+
+    with pytest.raises(Ignore):
+        ps._adopt_pdf_from_url(db_session_sync, document_id=doc, url="https://example.test/a.pdf", pdf=b"%PDF-x")
+    assert not list(tmp_path.rglob("*.pdf"))

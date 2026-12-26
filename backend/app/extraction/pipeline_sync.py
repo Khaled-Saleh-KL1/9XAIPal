@@ -1094,20 +1094,27 @@ def _adopt_pdf_from_url(
 def _reserve_url_pdf_storage(session, document_id, size):
     """A link is added before its size is known. Count the real bytes against the reader's storage before they are
     published, and commit at once so that no upload waits on the storage lock while the file is being written."""
+    from celery.exceptions import Ignore
     from app.services.documents import STORAGE_LOCK_SQL, STORAGE_USED_SQL, check_storage_room
 
     if not settings.user_storage_max_mb:
         return
-    user_id = session.execute(text("SELECT user_id FROM documents WHERE id=:id"), {"id": document_id}).scalar()
+    # The row, not its user_id, says whether it still exists: old rows may have no owner.
+    row = session.execute(text("SELECT user_id FROM documents WHERE id=:id"), {"id": document_id}).first()
+    if row is None:
+        raise Ignore("document was removed during the import")
+    user_id = row.user_id
     session.execute(STORAGE_LOCK_SQL, {"key": f"storage:{user_id}"})
     used = session.execute(text(STORAGE_USED_SQL + " AND id != :id"), {"user": user_id, "id": document_id}).scalar()
     check_storage_room(used, size)
     session.execute(text("UPDATE documents SET file_size_bytes=:size WHERE id=:id"), {"size": size, "id": document_id})
     session.commit()
-    session.execute(text("SELECT id FROM documents WHERE id=:id FOR UPDATE"), {"id": document_id})
+    if session.execute(text("SELECT id FROM documents WHERE id=:id FOR UPDATE"), {"id": document_id}).first() is None:
+        raise Ignore("document was removed during the import")
 
 
 def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
+    from celery.exceptions import Ignore
     from app.services import original_pdfs
 
     # Concurrent source deliveries may both finish their fetch before the
@@ -1116,7 +1123,9 @@ def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
         text("SELECT filename, doc_kind FROM documents WHERE id=:id FOR UPDATE"),
         {"id": document_id},
     ).mappings().first()
-    if (existing and existing["doc_kind"] in ("book", "paper") and existing["filename"] == f"{document_id}.pdf"
+    if existing is None:
+        raise Ignore("document was removed during the import")
+    if (existing["doc_kind"] in ("book", "paper") and existing["filename"] == f"{document_id}.pdf"
             and ((documents_dir() / existing["filename"]).is_file() or original_pdfs.remote_exists(document_id))):
         session.commit()
         return
@@ -1156,7 +1165,7 @@ def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
     # VALID_DOC_KINDS: that admits 'article', which is exactly the value this
     # branch exists to move the row away from.
     resolved_kind = kind if kind in ("book", "paper") else "paper"
-    session.execute(
+    updated = session.execute(
         text(
             "UPDATE documents SET doc_kind = :kind, filename = :fn, "
             "original_filename = :orig, file_size_bytes = :size WHERE id = :id"
@@ -1169,6 +1178,11 @@ def _commit_url_pdf(session, *, document_id, url, staged, pdf, kind):
             "id": document_id,
         },
     )
+    if not updated.rowcount:
+        original_pdfs.delete(document_id)
+        for folder in (documents_dir(), assets_dir()):
+            (folder / f"{document_id}.pdf").unlink(missing_ok=True)
+        raise Ignore("document was removed during the import")
     session.commit()
     logger.info(
         "[sync] %s is a PDF (%d bytes) — routed to the PDF pipeline as doc_kind=%r",
