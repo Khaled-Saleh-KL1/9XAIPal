@@ -32,7 +32,9 @@ def check_disk_headroom(reserved_bytes: int = 0) -> None:
     """
     usage = shutil.disk_usage(settings.storage_root)
     used_percent = round(usage.used * 100 / usage.total)
-    if used_percent >= settings.ingestion_disk_refuse_percent or usage.used + reserved_bytes >= usage.total * settings.ingestion_disk_refuse_percent / 100:
+    if (used_percent >= settings.ingestion_disk_refuse_percent
+            or usage.used + reserved_bytes >= usage.total * settings.ingestion_disk_refuse_percent / 100
+            or usage.free - reserved_bytes < settings.ingestion_min_free_gb * 1024**3):
         raise InsufficientStorage(used_percent, settings.ingestion_disk_refuse_percent)
 
 

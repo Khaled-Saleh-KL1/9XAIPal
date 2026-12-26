@@ -5,6 +5,10 @@
 - Limits against overloading the server, far above normal reading: request and download sizes, pages per PDF
   (10,000), picture size when a page is drawn, and daily counts for AI answers, web searches and imports. New
   database columns are added at startup.
+- Each reader may keep 5 GB of original files, and uploads stop while under 2 GB of disk is free. Uploads beyond three
+  at a time (two per reader) wait their turn.
+- An export with more than 50 MB of notes asks for fewer papers. Arabic search's model calls count towards the daily
+  AI limit; past it, search uses the words as typed.
 - Ctrl/⌘ K in the library now goes to the search box, as the hint on screen says.
 - Text read again for a page that had none is now placed on that page, and a failed write no longer damages the
   first reading. That second reading now gives up after 15 minutes instead of 4 hours.

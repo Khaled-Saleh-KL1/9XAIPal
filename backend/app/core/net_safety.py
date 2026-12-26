@@ -358,6 +358,10 @@ async def safe_send_async(
 ACCEPT_ENCODING = "gzip, deflate"
 
 
+MAX_MEMBERS = 1000      # gzip streams in one body
+_STEP = 4096
+
+
 class BodyTooLarge(ValueError):
     def __init__(self, limit: int):
         super().__init__(f"response body is larger than {limit} bytes")
@@ -369,6 +373,7 @@ class _CappedBody:
         encoding = response.headers.get("content-encoding", "").strip().lower()
         self.gzip = encoding in ("gzip", "x-gzip")
         self.tail, self.done, self.received = b"", False, False
+        self.raw, self.members = 0, 1
         if encoding in ("", "identity"):
             self.unpack = None
         elif encoding in ("gzip", "x-gzip"):
@@ -382,48 +387,64 @@ class _CappedBody:
         self.deadline = time.monotonic() + seconds
         self.content = bytearray()
 
-    def _next_member(self, rest: bytes) -> bytes:
+    def _next_member(self, rest) -> bool:
         """A gzip body may be several streams one after another. Anything else after the end is dropped, and not
-        kept: zlib would hold every later byte in memory."""
+        kept: zlib would hold every later byte in memory. True when another stream starts at ``rest``."""
         if not self.gzip or self.done:
-            return b""
+            return False
         if len(rest) < 2:
-            self.tail = rest
-            return b""
-        if not rest.startswith(b"\x1f\x8b"):
+            self.tail = bytes(rest)
+            return False
+        if rest[:2] != b"\x1f\x8b":
             self.done = True
-            return b""
+            return False
+        self.members += 1
+        if self.members > MAX_MEMBERS:
+            raise BodyTooLarge(self.limit_for(self.content))
         self.unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        return rest
+        return True
 
     def finish(self) -> bytes:
         if self.unpack is not None and self.received and not self.unpack.eof:
             raise httpx.DecodingError("the compressed body was cut off")
         return bytes(self.content)
 
-    def feed(self, chunk: bytes) -> None:
+    def _check(self) -> None:
         if time.monotonic() > self.deadline:
             raise httpx.ReadTimeout("the response took too long to arrive")
+
+    def feed(self, chunk: bytes) -> None:
+        self._check()
         self.received = self.received or bool(chunk)
-        if self.unpack is not None and self.unpack.eof:
-            chunk = self._next_member(self.tail + chunk)
-            self.tail = self.tail if not chunk else b""
-        while chunk:
-            if self.unpack is None:
-                self.content += chunk
-                chunk = b""
-            else:
-                room = max(1, self.limit_for(self.content) - len(self.content) + 1)
-                try:
-                    self.content += self.unpack.decompress(chunk, room)
-                except zlib.error as error:
-                    raise httpx.DecodingError(f"unreadable compressed body: {error}") from error
-                chunk = self.unpack.unconsumed_tail
-                if self.unpack.eof:
-                    chunk = self._next_member(self.unpack.unused_data or chunk)
+        if self.unpack is None:
+            self.content += chunk
             limit = self.limit_for(self.content)
             if len(self.content) > limit:
                 raise BodyTooLarge(limit)
+            return
+        # The bytes as sent have a ceiling too: compression adds almost nothing to what it cannot shrink.
+        self.raw += len(chunk)
+        if self.tail:
+            chunk, self.tail = self.tail + chunk, b""
+        data, at = memoryview(chunk), 0
+        while at < len(data):
+            if self.unpack.eof and not self._next_member(data[at:]):
+                break
+            self._check()
+            piece = data[at:at + _STEP]          # a slice at a time, so what is left over is never copied whole
+            room = max(1, self.limit_for(self.content) - len(self.content) + 1)
+            try:
+                self.content += self.unpack.decompress(piece, room)
+            except zlib.error as error:
+                raise httpx.DecodingError(f"unreadable compressed body: {error}") from error
+            left = self.unpack.unused_data if self.unpack.eof else self.unpack.unconsumed_tail
+            at += len(piece) - len(left)
+            limit = self.limit_for(self.content)
+            if len(self.content) > limit:
+                raise BodyTooLarge(limit)
+        limit = self.limit_for(self.content)
+        if self.raw > limit + limit // 100 + 64 * 1024:
+            raise BodyTooLarge(limit)
 
 
 def read_capped(response: httpx.Response, limit, seconds: float = 300.0) -> bytes:

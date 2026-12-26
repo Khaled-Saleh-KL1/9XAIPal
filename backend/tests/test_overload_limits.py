@@ -533,3 +533,342 @@ async def test_counting_opens_no_database_connection(monkeypatch):
     assert not await quota.take("ai", uuid4())                      # the kept third
     assert await quota.take("ai", uuid4(), created_at=old)
     assert not opened and engine.pool.checkedout() == 0
+
+
+# ── large bodies: one per reader, no endless waiting, no trickling ──────────
+
+def chat_app(monkeypatch, downstream, user=None):
+    from app.core import body_limit
+
+    async def signed_in_as(scope):
+        return user or {"id": "one"}
+
+    monkeypatch.setattr(body_limit, "_admitted", signed_in_as)
+    app = BodyLimitMiddleware(downstream, limit=1000)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+ASK = "/api/v1/papers/x/ask"
+
+
+async def echo_app(scope, receive, send):
+    from starlette.responses import JSONResponse
+
+    total, more = 0, True
+    while more:
+        message = await receive()
+        total, more = total + len(message.get("body", b"")), message.get("more_body", False)
+    await JSONResponse({"size": total})(scope, receive, send)
+
+
+async def test_one_reader_has_one_large_body_at_a_time(monkeypatch):
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow(scope, receive, send):
+        started.set()
+        await finish.wait()
+        await echo_app(scope, receive, send)
+
+    async with chat_app(monkeypatch, slow) as client:
+        first = asyncio.create_task(client.post(ASK, content=b"a" * 2000))
+        await asyncio.wait_for(started.wait(), 3)
+        second = await client.post(ASK, content=b"a" * 2000)
+        finish.set()
+        assert second.status_code == 429 and (await first).status_code == 200
+        assert (await client.post(ASK, content=b"a" * 2000)).status_code == 200
+
+
+async def test_waiting_for_the_large_body_slot_ends(monkeypatch):
+    from app.core import body_limit
+
+    monkeypatch.setattr(body_limit, "_large", asyncio.Semaphore(0))
+    monkeypatch.setattr(body_limit, "SLOT_WAIT_SECONDS", 0.05)
+    async with chat_app(monkeypatch, echo_app) as client:
+        assert (await client.post(ASK, content=b"a" * 2000)).status_code == 503
+
+
+@pytest.mark.parametrize("name,value", [("IDLE_SECONDS", 0.05), ("GRACE_SECONDS", 0.2)])
+async def test_a_stalled_or_trickling_body_is_given_up(monkeypatch, name, value):
+    from app.core import body_limit
+
+    monkeypatch.setattr(body_limit, name, value)
+
+    async def body():
+        for _ in range(100):
+            yield b"a" * 30
+            await asyncio.sleep(10 if name == "IDLE_SECONDS" else 0.02)
+
+    async with chat_app(monkeypatch, echo_app) as client:
+        async with asyncio.timeout(3):
+            sent = [{"type": "http.request", "body": b"a", "more_body": True}]
+
+            async def receive():
+                if name == "IDLE_SECONDS":
+                    if sent:
+                        return sent.pop()
+                    await asyncio.sleep(10)
+                await asyncio.sleep(0.02)
+                return {"type": "http.request", "body": b"a", "more_body": True}
+
+            answers = []
+
+            async def send(message):
+                answers.append(message)
+
+            await BodyLimitMiddleware(echo_app, limit=1000)(
+                {"type": "http", "method": "POST", "path": "/api/v1/x", "headers": []}, receive, send)
+    assert answers[0]["status"] == 408
+
+
+async def test_request_bodies_held_at_once_are_bounded(monkeypatch):
+    from app.core import body_limit
+
+    monkeypatch.setattr(body_limit, "HELD_LIMIT", 3000)
+    monkeypatch.setattr(body_limit, "SMALL_BODY", 100)
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow(scope, receive, send):
+        started.set()
+        await finish.wait()
+        await echo_app(scope, receive, send)
+
+    app = BodyLimitMiddleware(slow, limit=2500)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        first = asyncio.create_task(client.post("/api/v1/x", content=b"a" * 2000))
+        await asyncio.wait_for(started.wait(), 3)
+        assert (await client.post("/api/v1/x", content=b"a" * 2000)).status_code == 503
+        small = asyncio.create_task(client.post("/api/v1/x", content=b"a" * 50))      # ordinary requests still pass
+        finish.set()
+        assert (await small).status_code == 200 and (await first).status_code == 200
+        assert body_limit._held == 0
+
+
+async def test_a_large_question_needs_the_same_admission_as_any_request(client, db_session, monkeypatch):
+    from app.core import capacity
+
+    paper = await a_paper(db_session, await signed_in(client, db_session))
+
+    async def full(user_id):
+        return False, 3
+
+    monkeypatch.setattr(capacity, "touch_and_check_admission", full)
+    big = {"query": "q", "images_b64": ["a" * (3 * 1024 * 1024)]}
+    assert (await client.post(f"/api/v1/papers/{paper}/ask", json=big)).status_code == 423
+
+
+# ── tiny compressed members ─────────────────────────────────────────────────
+
+def gzipped(body):
+    return response(body, **{"content-encoding": "gzip"})
+
+
+def test_many_tiny_compressed_members_are_refused():
+    with pytest.raises(BodyTooLarge):
+        read_capped(gzipped(gzip.compress(b"") * 2000), 10_000_000)
+    with pytest.raises(BodyTooLarge):
+        read_capped(gzipped(gzip.compress(b"") * 20_000), 1000)        # the bytes as sent have a ceiling too
+    assert read_capped(gzipped(gzip.compress(b"a") * 50), 1000) == b"a" * 50
+    big = bytes(range(256)) * 4000
+    assert read_capped(gzipped(gzip.compress(big) + gzip.compress(big)), len(big) * 2) == big * 2
+
+
+def test_the_deadline_holds_inside_one_chunk(monkeypatch):
+    from app.core import net_safety
+
+    clock = iter(range(0, 10_000, 100))
+    monkeypatch.setattr(net_safety.time, "monotonic", lambda: next(clock))
+    with pytest.raises(httpx.ReadTimeout):
+        read_capped(gzipped(gzip.compress(b"a") * 500), 10_000, seconds=300)
+
+
+# ── Arabic search's model calls are counted ─────────────────────────────────
+
+@pytest.mark.parametrize("call", ["understand", "translate"])
+async def test_search_model_calls_are_counted_and_fall_back_when_used_up(monkeypatch, call):
+    from app.llm import client as llm_client
+    from app.services import arabic_query_understanding, query_translation
+
+    asked = []
+
+    async def chat(*a, **k):
+        asked.append(1)
+        return {"content": '{"msa": "ما هو", "keywords": ["ما", "هو", "ذا"], "english": "what"}'}
+
+    monkeypatch.setattr(llm_client, "chat", chat)
+    monkeypatch.setattr(settings, "ai_daily_per_user", 1)
+    quota.reader.set((str(uuid4()), None))
+    run = (arabic_query_understanding.understand_arabic_query if call == "understand"
+           else lambda q: query_translation.translated_query(q, "english"))
+    assert await run(f"سؤال {uuid4()}") is not None
+    assert await run(f"سؤال {uuid4()}") is None
+    assert len(asked) == 1
+
+
+# ── a task that kills its worker ────────────────────────────────────────────
+
+def test_a_redelivered_task_is_given_up():
+    from app.workers.redelivery import MAX_RUNS, give_up_after_deaths
+
+    runs, given_up = [], []
+
+    class Task:
+        name = "t"
+
+        class request:
+            id = str(uuid4())
+
+    @give_up_after_deaths(lambda args, kwargs: given_up.append(args))
+    def work(task, document_id):
+        runs.append(1)
+        raise SystemExit                  # the worker dies: no chance to tidy up
+
+    for _ in range(MAX_RUNS):
+        with pytest.raises(SystemExit):
+            work(Task(), "doc")
+    assert work(Task(), "doc")["status"] == "failed"
+    assert len(runs) == MAX_RUNS and given_up == [("doc",)]
+
+    @give_up_after_deaths(lambda a, k: None)
+    def fine(task, document_id):
+        return {"status": "complete"}
+
+    for _ in range(MAX_RUNS + 2):
+        assert fine(Task(), "doc")["status"] == "complete"
+
+
+def test_article_tasks_give_up():
+    from app.workers import tasks
+
+    for task in (tasks.process_article_ingestion, tasks.generate_article_thumbnail):
+        assert getattr(task.run, "gives_up", False) or getattr(task.run.__wrapped__, "gives_up", False)
+
+
+# ── storage ─────────────────────────────────────────────────────────────────
+
+async def test_a_reader_has_a_storage_quota(db_session, monkeypatch):
+    from app.api.errors import UploadAdmissionError
+    from app.services.upload_admission import accept_identity
+
+    monkeypatch.setattr(settings, "user_storage_max_mb", 2)
+    user = uuid4()
+    await db_session.execute(text("INSERT INTO users(id,email,password_hash) VALUES (:i,:e,'x')"),
+                             {"i": user, "e": f"{user}@example.com"})
+    await db_session.commit()
+
+    async def add(identity, size):
+        await accept_identity(db_session, user_id=user, identity=identity, filename=identity + ".pdf",
+                              original_filename="a.pdf", file_size_bytes=size, doc_kind="paper")
+        await db_session.commit()
+
+    await add("a" * 64, 1024 * 1024)
+    with pytest.raises(UploadAdmissionError) as refused:
+        await add("b" * 64, 2 * 1024 * 1024)
+    assert refused.value.status_code == 413
+    await db_session.rollback()
+    await add("a" * 64, 1024 * 1024)          # the same file again is not new storage
+
+
+def test_uploads_stop_at_the_free_disk_floor(monkeypatch):
+    from collections import namedtuple
+    from app.api.errors import InsufficientStorage
+    from app.services import ingestion
+
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(ingestion.shutil, "disk_usage", lambda p: usage(1000 * 1024**3, 100 * 1024**3, 1 * 1024**3))
+    with pytest.raises(InsufficientStorage):
+        ingestion.check_disk_headroom()
+
+
+async def test_uploads_queue_beyond_a_few_at_a_time(monkeypatch):
+    from app.core import upload_guard
+
+    monkeypatch.setattr(upload_guard, "_uploads", asyncio.Semaphore(3))
+    running, most = 0, 0
+
+    async def downstream(scope, receive, send):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.05)
+        running -= 1
+
+    async def admission(scope):
+        return None
+
+    async def who(scope):
+        return uuid4()
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        pass
+
+    guard = upload_guard.UploadGuardMiddleware(downstream, admission=admission, who=who)
+    scope = {"type": "http", "method": "POST", "path": "/api/v1/papers/upload", "headers": []}
+    await asyncio.gather(*(guard(dict(scope), receive, send) for _ in range(6)))
+    assert most == 3 and running == 0 and not upload_guard._user_turns
+
+    one = uuid4()
+
+    async def same(scope):
+        return one
+
+    most = 0
+    guard = upload_guard.UploadGuardMiddleware(downstream, admission=admission, who=same)
+    await asyncio.gather(*(guard(dict(scope), receive, send) for _ in range(4)))
+    assert most == 2
+
+
+# ── export ──────────────────────────────────────────────────────────────────
+
+async def test_an_export_too_large_to_build_in_memory_is_refused(client, db_session, monkeypatch):
+    from app.api.v1.endpoints import export
+
+    user = await signed_in(client, db_session)
+    big, small = await a_paper(db_session, user), await a_paper(db_session, user)
+    for paper, size in ((big, 5000), (small, 10)):
+        await db_session.execute(text(
+            "INSERT INTO personal_notes (document_id, anchor_sequence_id, body) VALUES (:d, 1, :b)"),
+            {"d": paper, "b": "x" * size})
+    await db_session.commit()
+    monkeypatch.setattr(export, "MAX_EXPORT_NOTE_BYTES", 3000)
+    body = {"format": "markdown", "document_ids": [str(small)]}
+    assert (await client.post("/api/v1/export", json=body)).status_code == 200        # only what is asked for counts
+    assert (await client.post("/api/v1/export", json={"format": "markdown"})).status_code == 413
+    assert (await client.get("/api/v1/export/notes.zip")).status_code == 413
+
+
+async def test_reranking_is_counted_and_skipped_when_used_up(monkeypatch):
+    from app.llm import client as llm_client
+    from app.services import retrieval_reranking
+
+    async def chat(*a, **k):
+        raise AssertionError("no model call over the limit")
+
+    async def headings(session, candidates):
+        return {}
+
+    monkeypatch.setattr(llm_client, "chat", chat)
+    monkeypatch.setattr(retrieval_reranking, "_candidate_headings", headings)
+    monkeypatch.setattr(retrieval_reranking, "_messages", lambda *a: [])
+    monkeypatch.setattr(settings, "ai_daily_per_user", 1)
+    user = str(uuid4())
+    quota.reader.set((user, None))
+    assert await quota.take("ai", user)
+    assert await retrieval_reranking._rerank_and_cache(None, "q", [{"id": 1}], "k", 1) is None
+
+
+async def test_a_given_up_article_is_marked_failed(db_session):
+    from app.workers import tasks
+
+    user = uuid4()
+    await db_session.execute(text("INSERT INTO users(id,email,password_hash) VALUES (:i,:e,'x')"),
+                             {"i": user, "e": f"{user}@example.com"})
+    paper, job = await a_paper(db_session, user, "processing"), uuid4()
+    await db_session.execute(text("INSERT INTO ingestion_jobs(id,document_id,status) VALUES (:j,:d,'extracting')"),
+                             {"j": job, "d": paper})
+    await db_session.commit()
+    await asyncio.to_thread(tasks._fail_article, (str(paper), str(job), "https://example.test/a"), {})
+    for table, row in (("documents", paper), ("ingestion_jobs", job)):
+        assert await db_session.scalar(text(f"SELECT status FROM {table} WHERE id=:i"), {"i": row}) == "failed"

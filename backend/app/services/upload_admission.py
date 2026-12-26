@@ -166,6 +166,7 @@ async def accept_identity(session, *, user_id, identity, is_url=False, idem_key=
             await session.execute(text("UPDATE failed_jobs SET status='retried' WHERE job_id=:job AND status='open'"), {'job':job['id']})
             doc['status'] = 'processing'
     else:
+        await _check_user_storage(session, user_id, fields.get('file_size_bytes') or 0)
         doc = await doc_service.create_document(session, user_id=user_id, **fields)
         await session.execute(text(f'UPDATE documents SET {column}=:identity WHERE id=:id'), {'id':doc['id'],'identity':identity})
         job = await create_ingestion_job(session, doc['id'])
@@ -174,6 +175,18 @@ async def accept_identity(session, *, user_id, identity, is_url=False, idem_key=
             VALUES (:user,:key,:identity,:doc) ON CONFLICT (user_id,key) DO UPDATE
             SET identity=EXCLUDED.identity,document_id=EXCLUDED.document_id,created_at=now()'''), {'user':user_id,'key':idem_key,'identity':identity,'doc':doc['id']})
     return doc, job, duplicate
+
+
+async def _check_user_storage(session, user_id, incoming: int) -> None:
+    """Refuse a new document that would take this reader over their storage. An article's size is not known yet, so
+    it is refused only once the storage is full."""
+    if not settings.user_storage_max_mb:
+        return
+    await session.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:key,0))'), {'key': f'storage:{user_id}'})
+    used = await session.scalar(text('SELECT coalesce(sum(file_size_bytes),0) FROM documents WHERE user_id=:user'),
+                                {'user': user_id})
+    if used + max(incoming, 1) > settings.user_storage_max_mb * 1024**2:
+        raise UploadAdmissionError('user_storage_full', 413, 3600)
 
 
 async def cache_idempotency(user_id, key, identity, document_id):

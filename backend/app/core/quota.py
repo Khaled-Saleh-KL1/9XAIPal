@@ -75,6 +75,12 @@ async def take(kind: str, user_id, cost: int = 1, *, created_at: datetime | None
     return _established(user_id, created_at) and not await count(total)
 
 
+async def take_for_reader(kind: str) -> bool:
+    """Count one call for whoever this request is for (see ``reader``)."""
+    user_id, created_at = reader.get()
+    return await take(kind, user_id, created_at=created_at)
+
+
 async def refund(keys: list[str], cost: int) -> None:
     """Give back a charge for work that was then refused. ``keys`` are those of the day it was taken on."""
     await get_redis().eval("for i = 1, #KEYS do if tonumber(redis.call('GET', KEYS[i]) or '0') >= tonumber(ARGV[1]) "

@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 
-from app.core import tracing
+from app.core import quota, tracing
 from app.core.language import is_primarily_arabic
 from app.core.logging import get_logger
 from app.core.redis import get_redis
@@ -77,6 +77,8 @@ async def _understand_and_cache(question: str, cache_key: str) -> dict | None:
         },
         {"role": "user", "content": question},
     ]
+    if not await quota.take_for_reader("ai"):
+        return None          # search goes on with the question as typed
     response = await llm_client.chat(
         messages,
         role="chat",

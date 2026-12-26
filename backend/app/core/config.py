@@ -648,6 +648,8 @@ class Settings(BaseSettings):
     # is this full — see app.services.ingestion.check_disk_headroom. The
     # host's disk-watchdog cron emails at 80%, so this is the backstop.
     ingestion_disk_refuse_percent: int = 90
+    ingestion_min_free_gb: float = 2.0     # and never less free space than this, however large the percent allows
+    user_storage_max_mb: int = 5 * 1024    # the original files one reader may keep; 0 turns it off
 
     # Max characters of a chunk's text sent to the embedder. Ollama's
     # /api/embed hard-400s when inputs exceed the model context window (dense
