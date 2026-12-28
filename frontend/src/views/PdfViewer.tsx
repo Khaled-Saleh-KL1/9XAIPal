@@ -205,7 +205,7 @@ export function PdfViewer({ paper, onBack, onReadStructured, initialPage }: Prop
       </header>
 
       {/* ── PDF content ── */}
-      <div ref={contentRef} tabIndex={0} className="flex-1 overflow-auto flex justify-center" style={{ background: '#f0ede8' }}>
+      <div ref={contentRef} tabIndex={0} className="flex-1 overflow-auto flex justify-center" style={{ background: 'var(--bg-3)' }}>
         <div className="py-8">
           <Document
             file={pdfFile}
@@ -219,7 +219,7 @@ export function PdfViewer({ paper, onBack, onReadStructured, initialPage }: Prop
             }
             error={
               <div className="flex items-center justify-center h-96">
-                <span className="text-[13px] font-mono" style={{ color: '#c0392b' }}>
+                <span className="text-[13px] font-mono" style={{ color: 'var(--danger)' }}>
                   Failed to load PDF.
                 </span>
               </div>

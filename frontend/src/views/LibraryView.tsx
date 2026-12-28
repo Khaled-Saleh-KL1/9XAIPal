@@ -1277,7 +1277,7 @@ function stageLabel(stage: string | null | undefined): string {
 
 function ProgressLabel({ paper }: { paper: Paper }) {
   if (paper.rawStatus === 'complete') return <>read</>;
-  if (paper.rawStatus === 'failed') return <span style={{ color: '#ef4444' }}>failed</span>;
+  if (paper.rawStatus === 'failed') return <span style={{ color: 'var(--danger)' }}>failed</span>;
   const stage = stageLabel(paper.jobStatus || paper.rawStatus);
   const pct = Math.round(paper.progress * 100);
   return (
@@ -1354,7 +1354,7 @@ function PaperRow({
           {paper.rawStatus === 'complete'
             ? '✓'
             : paper.rawStatus === 'failed'
-            ? <span style={{ color: '#ef4444' }}>!</span>
+            ? <span style={{ color: 'var(--danger)' }}>!</span>
             : <span style={{ color: 'var(--ok)' }}>{Math.round(paper.progress * 100)}%</span>}
         </span>
       </div>
