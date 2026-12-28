@@ -41,7 +41,7 @@ function publicAssets(): Record<string, string> {
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 ${head(aboutUrl, aboutTitle, true)}
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<style>body{margin:0;background:#fcfaf6;color:#302821;font:17px/1.7 system-ui,sans-serif}h1,h2{font-family:Georgia,serif;font-weight:400;line-height:1.2}h1{font-size:clamp(32px,5vw,48px)}h2{font-size:26px}section{padding:14px 0;border-top:1px solid #e5ded5}a{color:#994526;text-underline-offset:4px}nav,footer{font-size:14px}footer{margin-top:32px}@media(prefers-color-scheme:dark){body{background:#151210;color:#f2ebe2}a{color:#edab85}section{border-color:#40362d}}</style>
+<style>body{margin:0;background:#efe0c8;color:#231811;font:17px/1.7 system-ui,sans-serif}h1,h2{font-family:Georgia,serif;font-weight:400;line-height:1.2}h1{font-size:clamp(32px,5vw,48px)}h2{font-size:26px}section{padding:14px 0;border-top:1px solid #dac2a2}a{color:#913816;text-underline-offset:4px}nav,footer{font-size:14px}footer{margin-top:32px}@media(prefers-color-scheme:dark){body{background:#151210;color:#f2ebe2}a{color:#edab85}section{border-color:#40362d}}</style>
 </head><body>${publicContent(true)}</body></html>`,
     'robots.txt': `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /static/\nDisallow: /docs\nDisallow: /redoc\nDisallow: /openapi.json\nDisallow: /offline.html\n\nSitemap: ${DISCOVERY.origin}/sitemap.xml\n`,
     'sitemap.xml': `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${DISCOVERY.origin}/</loc></url><url><loc>${aboutUrl}</loc></url></urlset>\n`,

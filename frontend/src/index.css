@@ -4,32 +4,53 @@
 @tailwind utilities;
 
 /* ── Design tokens ─────────────────────────────────────────── */
+/* Light is warm sand, not white: easier on the eyes over a long read. The
+   accent is rust. Every text token is >= 4.5:1 on --bg, --bg-2 and --bg-3. */
 :root {
-  --bg:            oklch(0.985 0.006 80);
-  --bg-2:          oklch(0.965 0.008 80);
-  --bg-3:          oklch(0.945 0.010 80);
-  --fg:            oklch(0.20  0.012 70);
-  --fg-2:          oklch(0.36  0.012 70);
-  --muted:         oklch(0.55  0.012 70);
-  --faint:         oklch(0.78  0.008 70);
-  --border:        oklch(0.90  0.008 70);
-  --border-strong: oklch(0.82  0.010 70);
-  --accent:        oklch(0.58  0.14  38);
-  --accent-fg:     oklch(0.99  0.005 80);
-  --accent-soft:   oklch(0.94  0.04  38);
-  --ok:            oklch(0.62  0.13 145);
-  --ok-soft:       oklch(0.94  0.04 145);
+  --bg:            oklch(0.912 0.036 80);
+  --bg-2:          oklch(0.888 0.042 78);
+  --bg-3:          oklch(0.862 0.048 76);
+  --fg:            oklch(0.22  0.022 55);
+  --fg-2:          oklch(0.34  0.030 55);
+  --muted:         oklch(0.43  0.035 55);
+  --faint:         oklch(0.47  0.035 60);
+  --border:        oklch(0.825 0.050 74);
+  --border-strong: oklch(0.730 0.065 70);
+  --accent:        oklch(0.46  0.128 40);
+  --accent-fg:     oklch(0.965 0.022 85);
+  --accent-soft:   oklch(0.862 0.060 52);
+  --ok:            oklch(0.45  0.100 145);
+  --ok-soft:       oklch(0.865 0.060 135);
   /* Decks get a third hue of their own. Two colors could be read as "asked"
      vs "wrote"; a stack is neither, and it needs to be findable in a gutter
      that already has both. */
-  --deck:          oklch(0.54  0.13 268);
-  --deck-soft:     oklch(0.94  0.035 268);
+  --deck:          oklch(0.45  0.130 268);
+  --deck-soft:     oklch(0.870 0.038 285);
+  /* Errors and destructive actions, warnings, and the article file mark. */
+  --danger:        oklch(0.46  0.165 28);
+  --warn:          oklch(0.47  0.105 62);
+  --info:          oklch(0.45  0.095 245);
+  /* The tone under anything authored on white: PDF pages, figure crops, raw
+     snapshots. --paper-blend multiplies their white into it, which leaves
+     black ink black and figure colours readable. data-paper="white" (the
+     user menu) turns both off. */
+  --paper:         oklch(0.938 0.032 84);
+  --paper-blend:   multiply;
+  --figure-bg:     var(--paper);
+  /* Behind a picture in an answer: white, so a transparent figure blends to
+     whatever surrounds it. */
+  --image-bg:      #fff;
   /* Edge shadow marking "this box scrolls further". Dark mode needs a deeper
      one: the same 10% black that reads as a shadow on paper is invisible
      against a near-black page. */
   --scroll-cue:    rgba(0, 0, 0, 0.14);
   /* Keyboard focus ring: >= 3:1 against --bg, --bg-2 and --bg-3. */
-  --focus-ring:    oklch(0.52  0.16  38);
+  --focus-ring:    oklch(0.47  0.150 38);
+}
+
+:root[data-paper='white'] {
+  --paper:         #fff;
+  --paper-blend:   normal;
 }
 
 .dark {
@@ -51,6 +72,20 @@
   --deck-soft:     oklch(0.28  0.05 270);
   --scroll-cue:    rgba(0, 0, 0, 0.55);
   --focus-ring:    oklch(0.74  0.13  50);
+  --danger:        #c0392b;
+  --warn:          #f59e0b;
+  --info:          #2980b9;
+  --paper:         #fff;
+  --paper-blend:   normal;
+  --figure-bg:     var(--bg-2);
+  --image-bg:      var(--bg-2);
+}
+
+/* Two browser and Tailwind defaults that are not sand: a select paints itself
+   white, and placeholder grey is too faint to read on it. */
+@layer base {
+  select { background-color: var(--bg); color: var(--fg); }
+  input::placeholder, textarea::placeholder { color: var(--faint); }
 }
 
 /* One ring for every keyboard-focusable thing. Never :focus, so a mouse click
@@ -350,7 +385,7 @@ body {
    .confirm-go.is-danger so "stop this" never looks like "confirm this". */
 .export-cancel-run {
   font-size: 12.5px; font-weight: 500; padding: 8px 16px; border-radius: 9px;
-  border: 1px solid transparent; color: #fff; background: #c0392b;
+  border: 1px solid transparent; color: #fff; background: var(--danger);
 }
 .export-cancel-run:hover { filter: brightness(1.08); }
 
@@ -396,7 +431,7 @@ body {
   transition: border-color 140ms ease, color 140ms ease;
 }
 .paper-actions button:hover { border-color: var(--accent); color: var(--accent); }
-.paper-actions button.is-danger:hover { border-color: #c0392b; color: #c0392b; }
+.paper-actions button.is-danger:hover { border-color: var(--danger); color: var(--danger); }
 
 /* Row layout keeps the same anatomy at one line per paper. */
 .lib-rows {
@@ -533,9 +568,9 @@ body {
   padding: 9px 13px;
   border-radius: 8px;
   font-size: 12.5px;
-  color: #c0392b;
+  color: var(--danger);
   background: var(--bg-2);
-  border: 1px solid #c0392b;
+  border: 1px solid var(--danger);
 }
 .lib-notice button { margin-left: auto; font-size: 15px; line-height: 1; color: inherit; opacity: 0.7; }
 .lib-notice button:hover { opacity: 1; }
@@ -629,10 +664,10 @@ body {
   border-radius: 7px;
   font-size: 12.5px;
   font-weight: 500;
-  color: #c0392b;   /* red on purpose: asked for, and it is the one destructive item */
+  color: var(--danger);   /* red on purpose: asked for, and it is the one destructive item */
   white-space: nowrap;
 }
-.user-menu-signout:hover { background: color-mix(in srgb, #c0392b 10%, var(--bg)); }
+.user-menu-signout:hover { background: color-mix(in srgb, var(--danger) 10%, var(--bg)); }
 
 /* ── Book notes (views/BookNotes.tsx) ──
    The reader's notes on a book as movable icons over the page: an overlay
@@ -697,7 +732,7 @@ body {
   width: 16px;
   height: 20px;
   border-radius: 2px;
-  background: #fff;
+  background: var(--paper);
   border: 1px solid color-mix(in oklch, var(--fg), transparent 60%);
   clip-path: polygon(0 0, 70% 0, 100% 30%, 100% 100%, 0 100%);
 }
@@ -711,7 +746,7 @@ body {
   border-top: 1px solid color-mix(in oklch, var(--fg), transparent 55%);
   border-bottom: 1px solid color-mix(in oklch, var(--fg), transparent 55%);
 }
-.bnotes-icon.is-deck .bnotes-glyph { box-shadow: 3px -3px 0 -1px #fff, 3px -3px 0 0 color-mix(in oklch, var(--fg), transparent 60%); }
+.bnotes-icon.is-deck .bnotes-glyph { box-shadow: 3px -3px 0 -1px var(--paper), 3px -3px 0 0 color-mix(in oklch, var(--fg), transparent 60%); }
 .bnotes-badge {
   position: absolute;
   right: -6px;
@@ -805,7 +840,7 @@ body {
 }
 .bnotes-box-foot button:hover { background: var(--bg-3); color: var(--fg); }
 .bnotes-box-foot button.is-danger { margin-left: auto; }
-.bnotes-box-foot button.is-danger:hover { color: #c0392b; }
+.bnotes-box-foot button.is-danger:hover { color: var(--danger); }
 .bnotes-box-hint { flex: 1; font-size: 10.5px; color: var(--faint); }
 .bnotes-box-save { background: var(--accent); color: var(--accent-fg) !important; }
 .bnotes-box-save:hover { filter: brightness(1.06); }
@@ -1422,7 +1457,7 @@ body {
 }
 .marg-row.is-bookmark:hover .marg-row-drop,
 .marg-row.is-bookmark:focus-within .marg-row-drop { opacity: 1; }
-.marg-row-drop:hover { color: #c0392b; }
+.marg-row-drop:hover { color: var(--danger); }
 .marg-empty {
   padding: 26px 12px;
   font-size: 12.5px;
@@ -1605,7 +1640,7 @@ body {
 .article-bookmark-flag:hover {
   opacity: 1;
   transform: translateY(-1px);
-  color: #c0392b;
+  color: var(--danger);
 }
 .layout-inline .article-bookmark-flag { left: -22px; }
 .article-block.is-flash {
@@ -1635,7 +1670,7 @@ body {
   justify-content: center;
   padding: 20px;
   border-radius: 10px;
-  background: var(--bg-2);
+  background: var(--figure-bg);
   border: 1px solid var(--border);
 }
 .article-figure img {
@@ -2219,7 +2254,7 @@ body {
   background: var(--accent);
   animation: pulse-soft 1.4s ease-in-out infinite;
 }
-.note-error { font-size: 12.5px; color: #c0392b; }
+.note-error { font-size: 12.5px; color: var(--danger); }
 
 .note-footer { margin-top: 12px; }
 .note-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
@@ -2652,7 +2687,7 @@ body {
   color: var(--ok);
 }
 .evidence-claim.is-partial .evidence-mark { color: var(--accent); }
-.evidence-claim.is-unsupported .evidence-mark { color: #c0392b; }
+.evidence-claim.is-unsupported .evidence-mark { color: var(--danger); }
 .evidence-claim.is-uncited .evidence-mark { color: var(--muted); }
 .evidence-claim.is-uncited .evidence-text { color: var(--muted); }
 .evidence-text { min-width: 0; overflow-wrap: anywhere; }
@@ -2663,7 +2698,7 @@ body {
   letter-spacing: 0.02em;
   color: var(--muted);
 }
-.evidence-claim.is-unsupported .evidence-verdict { color: #c0392b; }
+.evidence-claim.is-unsupported .evidence-verdict { color: var(--danger); }
 .evidence-quote {
   margin: 4px 0 0 18px;
   padding-left: 8px;
@@ -2710,7 +2745,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   font-size: 13px;
   color: var(--muted);
 }
-.reader-notice.is-error { border-color: #c0392b; color: #c0392b; }
+.reader-notice.is-error { border-color: var(--danger); color: var(--danger); }
 
 /* Transient acknowledgement under the bar: what the localStorage migration
    moved, or why a write did not land. Personal state is the reader's own
@@ -2735,8 +2770,8 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   backdrop-filter: blur(10px);
 }
 .reader-toast.is-error {
-  color: #c0392b;
-  border-color: color-mix(in oklab, #c0392b, var(--border) 45%);
+  color: var(--danger);
+  border-color: color-mix(in oklab, var(--danger), var(--border) 45%);
 }
 .reader-toast button {
   font-size: 15px;
@@ -2975,8 +3010,8 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   color: var(--muted);
 }
 .note-actions button.is-armed {
-  border-color: #c0392b;
-  color: #c0392b;
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3194,7 +3229,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
 }
 .rail-paper:hover .rail-paper-drop,
 .rail-paper:focus-within .rail-paper-drop { opacity: 1; }
-.rail-paper-drop:hover { color: #c0392b; }
+.rail-paper-drop:hover { color: var(--danger); }
 .rail-actions {
   display: flex;
   gap: 6px;
@@ -3214,7 +3249,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   background: var(--bg);
 }
 .rail-actions button:hover { border-color: var(--accent); color: var(--accent); }
-.rail-actions button.is-danger:hover { border-color: #c0392b; color: #c0392b; }
+.rail-actions button.is-danger:hover { border-color: var(--danger); color: var(--danger); }
 .rail-rename {
   flex: 1;
   min-width: 0;
@@ -3258,7 +3293,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   border: 1px solid var(--border);
   color: var(--muted);
 }
-.chat-clear:hover { border-color: #c0392b; color: #c0392b; }
+.chat-clear:hover { border-color: var(--danger); color: var(--danger); }
 
 /* "Chats · N" / "+ New chat" in the desk chat header (StudyChat.tsx). */
 .chat-convs { position: relative; display: flex; align-items: center; gap: 6px; }
@@ -3623,7 +3658,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
 .cite-peek-body p { margin: 0; }
 .cite-peek-body p + p { margin-top: 0.6em; }
 .cite-peek-muted { color: var(--faint); }
-.cite-peek-error { color: #c0392b; }
+.cite-peek-error { color: var(--danger); }
 
 /* Bibliography citations ("[12]" -> resolve -> add to library). Reuses the
    cite-wrap/cite-chip/cite-peek shell above; a bib-ref-peek can hold several
@@ -3760,7 +3795,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
 .sticky-badge svg .eye { fill: currentColor; stroke: none; }
 .sticky-drop.is-armed {
   opacity: 1;
-  color: #c0392b;
+  color: var(--danger);
   font-weight: 700;
 }
 
@@ -3793,7 +3828,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
 .sticky-drop { font-size: 14px; line-height: 1; color: var(--faint); opacity: 0; transition: opacity 140ms ease; }
 .sticky:hover .sticky-drop,
 .sticky:focus-within .sticky-drop { opacity: 1; }
-.sticky-drop:hover { color: #c0392b; }
+.sticky-drop:hover { color: var(--danger); }
 
 .sticky-body { cursor: text; min-height: 20px; }
 .sticky-body p { margin: 0; }
@@ -4238,7 +4273,7 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
 .picker-order button:hover:not(:disabled) { color: var(--accent); background: var(--bg-3); }
 .picker-order button:disabled { opacity: 0.25; }
 .picker-drop { font-size: 14px; line-height: 1; color: var(--faint); padding: 0 2px; }
-.picker-drop:hover { color: #c0392b; }
+.picker-drop:hover { color: var(--danger); }
 .picker-foot {
   display: flex;
   align-items: center;
@@ -4290,15 +4325,23 @@ button.evidence-jump:hover { border-color: var(--accent); color: var(--accent); 
   backdrop-filter: blur(16px) saturate(1.05);
   -webkit-backdrop-filter: blur(16px) saturate(1.05);
 }
-.lightbox-image {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+.lightbox-paper {
+  display: flex;
+  /* Its own blend group, so the figure multiplies into the paper and not into
+     the dark backdrop. */
+  isolation: isolate;
   border-radius: 8px;
   /* Figures are usually transparent PNGs authored for a white page; on a
      dark backdrop their black axis labels would vanish without this. */
-  background: #fff;
+  background: var(--paper);
   box-shadow: 0 24px 70px rgb(0 0 0 / 0.55);
+}
+.lightbox-image {
+  max-width: calc(100vw - 8vmin);
+  max-height: calc(100vh - 8vmin);
+  max-height: calc(100dvh - 8vmin);
+  object-fit: contain;
+  border-radius: 8px;
 }
 .lightbox-close {
   position: absolute;
@@ -4546,3 +4589,30 @@ div[role="separator"]:focus-visible { outline-offset: -2px; }
   border: 1px solid var(--border);
   background: var(--bg-2);
 }
+
+/* ── Paper tone ──
+   Everything authored on white takes the sand under it (see --paper above).
+   An image keeps its own white background, so transparent figures are still
+   composed on white before the blend. */
+.md-body img,
+.article-figure img,
+.article-math-fallback-img,
+.article-table-fallback-img,
+.article-code-crop-img,
+.composer-thumb,
+.paper-cover img,
+.paper-ink,
+.lightbox-image,
+.install-qr,
+.react-pdf__Page canvas {
+  mix-blend-mode: var(--paper-blend);
+}
+/* Forced colours repaint backgrounds with the system canvas, which may be
+   black: multiplying into it would black out pages and the QR code. */
+@media (forced-colors: active) {
+  :root { --paper-blend: normal; }
+}
+/* react-pdf sets the page white inline. */
+.react-pdf__Page { background-color: var(--paper) !important; }
+/* Covers blend inside their own box, so the box itself carries the paper. */
+.paper-cover:has(img) { background: var(--paper); }

@@ -198,7 +198,7 @@ function RawFileCard({ paper, onOpen }: { paper: PaperMeta; onOpen: () => void }
         >
           <span
             className="text-[9px] font-mono font-bold"
-            style={{ color: isArticle ? '#2980b9' : '#c0392b' }}
+            style={{ color: isArticle ? 'var(--info)' : 'var(--danger)' }}
           >
             {isArticle ? 'HTML' : 'PDF'}
           </span>
@@ -260,7 +260,7 @@ function RawFileCard({ paper, onOpen }: { paper: PaperMeta; onOpen: () => void }
                 className="h-full rounded-full transition-[width] duration-300"
                 style={{
                   width: `${progress * 100}%`,
-                  background: progress >= 1 ? 'var(--accent)' : '#e67e22',
+                  background: progress >= 1 ? 'var(--accent)' : 'var(--warn)',
                 }}
               />
             </div>
@@ -270,7 +270,7 @@ function RawFileCard({ paper, onOpen }: { paper: PaperMeta; onOpen: () => void }
               </span>
             )}
             {progress > 0 && progress < 1 && (
-              <span className="text-[10px] font-mono" style={{ color: '#e67e22' }}>
+              <span className="text-[10px] font-mono" style={{ color: 'var(--warn)' }}>
                 {Math.round(progress * 100)}%
               </span>
             )}

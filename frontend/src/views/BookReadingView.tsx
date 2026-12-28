@@ -845,7 +845,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
             <span
               className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded shrink-0"
               style={{
-                color: isFailed ? '#c0392b' : 'var(--accent)',
+                color: isFailed ? 'var(--danger)' : 'var(--accent)',
                 background: 'var(--bg-2)',
                 border: '1px solid var(--border)',
               }}
@@ -1031,7 +1031,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
               {isFailed && (
                 <div
                   className="mb-8 px-4 py-3 rounded-md text-[12.5px]"
-                  style={{ background: 'var(--bg-2)', border: '1px solid #c0392b', color: '#c0392b' }}
+                  style={{ background: 'var(--bg-2)', border: '1px solid var(--danger)', color: 'var(--danger)' }}
                 >
                   Pipeline failed. {meta?.error_message || 'Check backend logs for details.'}
                 </div>
@@ -1052,7 +1052,7 @@ export function BookReadingView({ paper, paperId, onBack, jumpToSequence = null,
                     </div>
                   )}
                   {loadError && (
-                    <div className="text-[13px] text-center py-3" style={{ color: 'var(--danger, #b42318)' }}>
+                    <div className="text-[13px] text-center py-3" style={{ color: 'var(--danger)' }}>
                       <div>{loadError}</div>
                       <button
                         onClick={revealNext}
@@ -1332,7 +1332,7 @@ function MathBlock({ wrapped, imageUrl }: { wrapped: string; imageUrl?: string }
       <img
         src={imageUrl}
         alt="Equation as it appears on the page (its transcription could not be rendered)"
-        className="max-h-[300px] max-w-full object-contain rounded"
+        className="paper-ink max-h-[300px] max-w-full object-contain rounded"
         style={{ background: '#fff', padding: 12 }}
       />
     );
@@ -1423,8 +1423,8 @@ function GranularUnit({
     if (unit.imageUrl) {
       return (
         <div className={`${baseClass} ${lastClass} my-4`}>
-          <div className="rounded-lg border p-4 flex justify-center overflow-x-auto" style={{ borderColor: 'var(--border)', background: '#fff' }}>
-            <img src={unit.imageUrl} alt="Table, shown as an image" className="max-w-none" />
+          <div className="rounded-lg border p-4 flex justify-center overflow-x-auto" style={{ borderColor: 'var(--border)', background: 'var(--paper)' }}>
+            <img src={unit.imageUrl} alt="Table, shown as an image" className="paper-ink max-w-none" />
           </div>
         </div>
       );
@@ -1450,7 +1450,7 @@ function GranularUnit({
             <img
               src={resolvedImageUrl}
               alt={unit.caption || 'figure'}
-              className="max-h-[480px] object-contain rounded"
+              className="paper-ink max-h-[480px] object-contain rounded"
               style={{ background: '#fff', padding: 12 }}
             />
           )}
@@ -1500,7 +1500,7 @@ function GranularUnit({
           <img
             src={unit.imageUrl}
             alt="Code listing, shown as it appears on the page"
-            className="w-full h-auto rounded-md border"
+            className="paper-ink w-full h-auto rounded-md border"
             style={{ borderColor: 'var(--border)', background: '#fff', cursor: 'zoom-in' }}
           />
           <details className="article-code-text">
@@ -1650,7 +1650,7 @@ export function ExtractorPill({
 }) {
   const isMineru = extractor === 'mineru';
   const isFallback = extractor === 'pymupdf_fallback';
-  const dotColor = isMineru ? 'var(--ok)' : isFallback ? '#f59e0b' : 'var(--muted)';
+  const dotColor = isMineru ? 'var(--ok)' : isFallback ? 'var(--warn)' : 'var(--muted)';
   const label = isMineru ? 'MinerU' : isFallback ? 'PyMuPDF fallback' : extractor;
   const title = isMineru
     ? 'Parsed by MinerU: typed equations, footnotes, table structure.'

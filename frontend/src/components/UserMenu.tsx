@@ -4,6 +4,7 @@ import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import { useAuth } from '../contexts/AuthContext';
 import { WELCOME_HASH } from '../lib/welcomeRoute';
 import { useMenuKeys } from '../keyboard/useMenuKeys';
+import { isWhitePaper, setWhitePaper } from '../lib/paper';
 import { Pressable, calm, playful, reducedMotionFade } from '../motion';
 
 /**
@@ -107,6 +108,14 @@ export function UserMenuInline() {
             onClick={() => { setOpen(false); window.location.hash = WELCOME_HASH; }}
           >
             About 9XAIPal
+          </Pressable>
+          <Pressable
+            type="button"
+            role="menuitem"
+            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 500, color: 'var(--fg)' }}
+            onClick={() => { setOpen(false); setWhitePaper(!isWhitePaper()); }}
+          >
+            {isWhitePaper() ? 'Use sand paper' : 'Use white paper'}
           </Pressable>
           <Pressable
             type="button"

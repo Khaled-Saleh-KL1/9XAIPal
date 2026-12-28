@@ -34,7 +34,20 @@ it('keyboard: Enter on the avatar opens the menu with "About 9XAIPal" focused; A
   await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
   expect(screen.getByRole('menuitem', { name: 'About 9XAIPal' })).toHaveFocus();
   await user.keyboard('{ArrowDown}');
+  expect(screen.getByRole('menuitem', { name: 'Use white paper' })).toHaveFocus();
+  await user.keyboard('{ArrowDown}');
   expect(screen.getByRole('menuitem', { name: 'Sign out' })).toHaveFocus();
   await user.keyboard('{Escape}');
   expect(avatar).toHaveFocus();
+});
+
+it('switches the paper between sand and white and remembers it', async () => {
+  render(<UserMenuInline />);
+  await userEvent.click(screen.getByRole('button', { name: 'Khaled' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Use white paper' }));
+  expect(document.documentElement.dataset.paper).toBe('white');
+  expect(localStorage.getItem('9xaipal-paper')).toBe('white');
+  await userEvent.click(screen.getByRole('button', { name: 'Khaled' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Use sand paper' }));
+  expect(document.documentElement.dataset.paper).toBeUndefined();
 });

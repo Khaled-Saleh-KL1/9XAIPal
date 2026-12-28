@@ -150,14 +150,14 @@ export function ImageLightbox() {
     >
       {/* No stopPropagation: clicking the image closes it again, so the whole
           thing behaves as the toggle it looks like. */}
-      <m.img
-        className="lightbox-image"
-        src={image.src}
-        alt={image.alt}
+      <m.div
+        className="lightbox-paper"
         initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
         animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
         transition={reducedMotion ? reducedMotionFade : playful}
-      />
+      >
+        <img className="lightbox-image" src={image.src} alt={image.alt} />
+      </m.div>
       <Pressable ref={closeRef} type="button" className="lightbox-close" onClick={close} aria-label="Close image">
         &times;
       </Pressable>

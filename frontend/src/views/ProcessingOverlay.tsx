@@ -368,7 +368,7 @@ export function ProcessingOverlay({
           const ex = extractorLabel(extractor);
           const dotColor =
             ex.tone === 'good' ? 'var(--ok)' :
-            ex.tone === 'warn' ? '#f59e0b' :
+            ex.tone === 'warn' ? 'var(--warn)' :
             'var(--muted)';
           return (
             <div
@@ -497,7 +497,7 @@ function StepRow({
         <div className="flex items-baseline gap-3">
           <h3
             className={`font-serif text-[17px] tracking-tight${state === 'active' ? ' pulse-soft' : ''}`}
-            style={{ color: state === 'error' ? '#ef4444' : state === 'pending' ? 'var(--muted)' : 'var(--fg)' }}
+            style={{ color: state === 'error' ? 'var(--danger)' : state === 'pending' ? 'var(--muted)' : 'var(--fg)' }}
           >
             {step.title}
           </h3>
@@ -514,7 +514,7 @@ function StepRow({
             </span>
           )}
           {state === 'error' && (
-            <span className="text-[11px] font-mono" style={{ color: '#ef4444' }}>failed</span>
+            <span className="text-[11px] font-mono" style={{ color: 'var(--danger)' }}>failed</span>
           )}
         </div>
         <div
@@ -565,7 +565,7 @@ function StepIndicator({ id, state }: { id: number; state: StepState }) {
         ) : state === 'error' ? (
           <div
             className="w-7 h-7 rounded-full flex items-center justify-center text-[14px] font-bold"
-            style={{ background: '#ef4444', color: 'white' }}
+            style={{ background: 'var(--danger)', color: 'white' }}
           >
             ✕
           </div>
@@ -583,7 +583,7 @@ function StepIndicator({ id, state }: { id: number; state: StepState }) {
         style={{
           background:
             state === 'done' ? 'var(--ok)' :
-            state === 'error' ? '#ef4444' :
+            state === 'error' ? 'var(--danger)' :
             'var(--border)',
           minHeight: '20px',
         }}

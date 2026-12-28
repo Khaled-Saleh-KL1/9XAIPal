@@ -130,13 +130,13 @@ export function RawArticleViewer({ paper, onBack, onReadStructured, anchors }: P
         </div>
       </header>
 
-      <div className="flex-1 overflow-hidden" style={{ background: '#f0ede8' }}>
+      <div className="flex-1 overflow-hidden" style={{ background: 'var(--paper)' }}>
         <iframe
           ref={frameRef}
           src={rawUrl}
           onLoad={() => attachFrameKeys(frameRef.current)}
           title={`Raw snapshot: ${displayTitle(paper)}`}
-          className="w-full h-full border-0"
+          className="paper-ink w-full h-full border-0"
           // No sandbox JS/plugins to grant — the backend already strips
           // <script>/event-handlers at crawl time and serves this with
           // script-src 'none' regardless (see _raw_html_headers). This just

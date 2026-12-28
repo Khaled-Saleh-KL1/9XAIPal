@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The light look is warm sand instead of white, with a rust accent; text colours meet WCAG AA on it. PDF pages,
+  figures and raw snapshots sit on a sand paper tone too; "Use white paper" in the user menu brings back white.
 - A paper on the full chain can be read as soon as its text and search index are ready; section summaries and the
   overview arrive behind it, and a half-written set is never used in answers. Until then an overview
   question is answered from the paper's text.
