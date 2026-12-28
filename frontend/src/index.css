@@ -37,6 +37,9 @@
   --paper:         oklch(0.938 0.032 84);
   --paper-blend:   multiply;
   --figure-bg:     var(--paper);
+  /* Behind a picture in an answer: white, so a transparent figure blends to
+     whatever surrounds it. */
+  --image-bg:      #fff;
   /* Edge shadow marking "this box scrolls further". Dark mode needs a deeper
      one: the same 10% black that reads as a shadow on paper is invisible
      against a near-black page. */
@@ -75,6 +78,7 @@
   --paper:         #fff;
   --paper-blend:   normal;
   --figure-bg:     var(--bg-2);
+  --image-bg:      var(--bg-2);
 }
 
 /* Two browser and Tailwind defaults that are not sand: a select paints itself
@@ -4602,6 +4606,11 @@ div[role="separator"]:focus-visible { outline-offset: -2px; }
 .install-qr,
 .react-pdf__Page canvas {
   mix-blend-mode: var(--paper-blend);
+}
+/* Forced colours repaint backgrounds with the system canvas, which may be
+   black: multiplying into it would black out pages and the QR code. */
+@media (forced-colors: active) {
+  :root { --paper-blend: normal; }
 }
 /* react-pdf sets the page white inline. */
 .react-pdf__Page { background-color: var(--paper) !important; }

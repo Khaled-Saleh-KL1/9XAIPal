@@ -85,7 +85,7 @@ export const AnswerImage: React.FC<ImgHTMLAttributes<HTMLImageElement>> = ({
           maxHeight: 360,
           borderRadius: 6,
           border: '1px solid var(--border)',
-          background: 'var(--bg-2)',
+          background: 'var(--image-bg)',
           display: 'block',
           margin: '0 auto',
           cursor: 'zoom-in',
